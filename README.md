@@ -1,0 +1,269 @@
+# Learning Hub — LMS
+
+A complete Learning Management System with **video courses, assessments, performance appraisals and per-user progress tracking**.
+Zero runtime dependencies: Node.js ≥ 22.13 (built-in `node:http` + `node:sqlite`) and a vanilla-JS single-page front end.
+
+```bash
+npm start          # http://localhost:3000  (creates data.db with demo data on first run)
+npm test           # API tests (node:test, no install needed)
+npm run e2e        # Playwright browser journeys (see "Testing"; needs Playwright + Chromium)
+npm run reset      # wipe the database and reseed
+```
+
+| Demo account | Password | Can do |
+|---|---|---|
+| admin@lms.local | admin123 | Everything: users, courses, reports, all appraisals |
+| instructor@lms.local | instructor123 | Build courses / quizzes, upload videos, reports |
+| manager@lms.local | manager123 | See own team's progress, assign courses, run appraisals |
+| learner@lms.local | learner123 | Take courses, quizzes, self-appraisal |
+
+The demo accounts are seeded on first start. The CI `docker` job logs in as `admin@lms.local` / `admin123`
+to test uploads, so keep that seed account as is in the repository. **In a real deployment, change or
+deactivate the seeded accounts before exposing the service** (see the [runbook](docs/ops/runbook.md)).
+
+## Features
+
+**Learning content**
+- Courses → modules → lessons (video, reading, PDF) + assessments
+- Upload videos/PDFs (stored in `uploads/`, streamed with HTTP Range so seeking works) or paste a video URL
+- Sequential mode: each item unlocks only when the previous one is complete (enforced server-side)
+- Draft / published courses, categories, levels, catalog search
+
+**Progress tracking (per user)**
+- Video resume: the last position is saved, and the next visit continues from there
+- Anti-skip: a video completes only after **90% real playback time**. The browser counts only continuous playback, and the server caps every heartbeat by the wall-clock time since the last one (allowing up to 2× speed). Seeking to the end or forging requests does not count.
+- Course % = completed lessons + passed assessments ÷ total items. This is recalculated on every change.
+- Last activity, due dates and overdue flags. A certificate is issued automatically at 100%.
+
+**Due-date notifications** (LMS-3, [ADR-0002](docs/adr/0002-computed-notifications.md))
+- A bell in the sidebar (and in the mobile top bar) shows a badge with the number of notifications (`9+` above 9; no badge at 0).
+- Kinds:
+  - `due_soon`: one of your incomplete courses is due today or within the next 3 days;
+  - `overdue`: its due date has passed;
+  - `team_overdue` (managers only): an active direct report has an overdue course.
+- The panel shows "Due in N days" / "Due today" / "Overdue" / "&lt;name&gt;: overdue". A learner item opens the course; a team item opens that learner's transcript. With nothing to show it says "You're all caught up".
+- Notifications are **computed on every request** from enrollments (no table, no scheduler), so they disappear as soon as the course is completed. Only published courses count. "Today" is the server's UTC date. There is no email/push and no mark-as-read.
+
+**Account security** (LMS-7, [ADR-0003](docs/adr/0003-account-lockout-and-reset-tokens.md))
+- **Lockout:** 5 consecutive failed logins lock the account for 15 minutes. While locked, login returns 423 even with the right password (the password is not checked and the lock is not extended). A successful login resets the counter. Unknown or inactive emails always get 401.
+- **Admin unlock:** the admin Users page shows a "Locked" badge and an "Unlock" button.
+- **Admin-issued reset link:** there is no email server, so an admin clicks "Create reset link" and hands the link to the user (chat, in person). The link is `<origin>/#/reset/<token>`:
+  - valid for 24 hours and single use; issuing a new link invalidates the previous unused one;
+  - the token (32 random bytes, hex) is stored only as a SHA-256 hash and only travels in the URL fragment and JSON bodies, never in a request path;
+  - completing a reset sets the new password, clears the lock and **revokes all of that user's sessions**. It does not log the user in and does not reactivate a deactivated account.
+- The login page says "Forgot your password? Ask your administrator for a reset link."
+- Set `PUBLIC_URL` in production so reset links use the right origin (otherwise it comes from the request `Host` header).
+
+**Assessments**
+- Single-choice, multiple-choice and true/false questions with points
+- Pass mark, attempt limit, time limit (enforced server-side) and question shuffling
+- Answers are never sent to learners. The review shows correct answers only after passing.
+
+**Performance appraisals**
+- Admin-defined competencies, each rated 1–5
+- Workflow: employee self-review → manager review → completed → employee acknowledges
+- The manager's ratings stay hidden from the employee until the review is completed
+- Each appraisal embeds the employee's learning record (courses completed, average quiz score, watch time, overdue courses) and freezes it when the review is completed
+
+**Management & reporting**
+- Course report: a matrix of each learner × each item (✓ / partly watched / quiz score), with CSV export
+- Learner transcript: courses, progress and full assessment history
+- Assign courses with a due date to users (a manager can assign only to their own team)
+- User management: roles, reporting lines, departments, deactivation, lock status, unlock and reset links
+- Certificates are printable and can be verified by code at `/#/certificate/<code>`
+
+**Operations**
+- `GET /api/health` for load balancers and the Docker `HEALTHCHECK`
+- Docker image and Compose file with persistent volumes and an optional HTTPS proxy
+- Online backup and restore scripts
+
+## Configuration
+
+All configuration is through environment variables. Never commit secrets; put per-environment values in a
+`.env` file next to `docker-compose.yml` (Compose reads it automatically; it is excluded from the image build).
+
+| Variable | Default | Used by | Notes |
+|---|---|---|---|
+| `PORT` | `3000` | server | Listen port. The container `HEALTHCHECK` follows it. |
+| `LMS_DB` | `./data.db` (`/app/data/data.db` in the image) | server, scripts | SQLite database file. In containers it must stay inside the `/app/data` volume. |
+| `PUBLIC_URL` | empty | server | Origin for admin-issued password reset links, e.g. `https://lms.example.com` (trailing `/` is stripped). **Set it in production.** When empty, the origin is built from the request `Host` header and `X-Forwarded-Proto`. |
+| `LMS_PORT` | `3000` | Compose | Host port published for the app (e.g. `127.0.0.1:3000` to expose it only locally). |
+| `LMS_TAG` | `latest` | Compose | Tag of the locally built `lms` image; used for rollback (`LMS_TAG=previous`). |
+| `LMS_DOMAIN` | `localhost` | Compose `https` profile | Public DNS name Caddy obtains a certificate for. |
+
+Uploads are always written to `<app dir>/uploads` (`/app/uploads` in the image).
+The backup/restore scripts also read `LMS_UPLOADS` and `BACKUP_KEEP` (see below).
+
+## Running with Docker
+
+```bash
+docker compose up -d --build                 # http://localhost:3000
+docker compose ps                            # STATUS becomes "healthy" within ~45 s
+curl -fsS http://localhost:3000/api/health   # {"status":"ok","db":"ok"}
+docker compose logs -f lms                   # the app logs to stdout/stderr only
+
+# Optional HTTPS via the bundled Caddy reverse proxy (needs public DNS and ports 80/443)
+LMS_DOMAIN=lms.example.com PUBLIC_URL=https://lms.example.com \
+  docker compose --profile https up -d --build
+```
+
+- **Image** (`Dockerfile`): `node:22.23.5-alpine3.24`, runs as the non-root `node` user, no `npm install` at all (so
+  devDependencies can never reach it), `HEALTHCHECK` on `/api/health` every 30 s.
+- **Volumes:** `lms-data` → `/app/data` (`data.db` plus its `-wal`/`-shm` files) and `lms-uploads` → `/app/uploads`.
+  Data survives `docker compose down`, rebuilds and container recreation.
+  **`docker compose down -v` deletes the volumes, i.e. all data.** Caddy keeps its certificates in `caddy-data`/`caddy-config`.
+- If you bind-mount host directories instead of named volumes, `chown 1000:1000` them first.
+
+Plain `docker run`, running without Docker under systemd, upgrades and rollback (`LMS_TAG`), rotating
+sessions and troubleshooting are in the **[ops runbook](docs/ops/runbook.md)**.
+
+### Backup and restore
+
+`scripts/backup.sh` takes an **online** backup (no downtime): a SQLite `VACUUM INTO` snapshot, an
+`integrity_check` on it, and a `lms-backup-<UTC timestamp>.tar.gz` with `data.db` and `uploads/`.
+`scripts/restore.sh` checks the archive first, keeps the current DB as `data.db.pre-restore-<timestamp>`,
+then installs the archived DB and uploads. **Stop the server before restoring.** Both scripts are shipped in the image.
+
+```bash
+# Compose
+docker compose exec -T lms scripts/backup.sh - > backups/lms-backup-$(date -u +%Y%m%dT%H%M%SZ).tar.gz
+docker compose stop lms
+docker compose run --rm --no-deps -T lms scripts/restore.sh - < backups/lms-backup-XXXX.tar.gz
+docker compose start lms
+
+# Without Docker
+LMS_DB=/var/lib/lms/data.db BACKUP_KEEP=14 scripts/backup.sh /srv/backups
+LMS_DB=/var/lib/lms/data.db scripts/restore.sh /srv/backups/lms-backup-XXXX.tar.gz
+```
+
+`backup.sh [DEST_DIR | -]` writes to `./backups` by default, or to stdout with `-`; `BACKUP_KEEP=N` keeps the
+newest N archives. Both scripts honour `LMS_DB` and `LMS_UPLOADS`. Do not back up a live database by copying
+`data.db` alone (recent writes live in the WAL file). Scheduling and restore checks: [runbook §5–6](docs/ops/runbook.md).
+
+## Testing
+
+| Command | What | Needs |
+|---|---|---|
+| `npm test` | `node --test test/*.test.js`: API and unit tests. Each file starts the server in-process on a free port with its own temp `LMS_DB`. | Node only |
+| `npm run e2e` | `node --test --test-concurrency=1 test/e2e/*.e2e.cjs`: Playwright journeys in headless Chromium against a real server on a free port with a temp DB. | Playwright + Chromium |
+
+Playwright is the project's only dependency, and it is a **devDependency** pinned to `1.63.0`
+([ADR-0001](docs/adr/0001-dev-dependencies-for-testing.md)). Only files under `test/e2e/` may require it; it is
+kept out of `npm test` and out of the Docker image. On a fresh machine or in CI, install it first:
+
+```bash
+npm install                          # installs the playwright devDependency
+npx playwright install chromium      # downloads the browser (add --with-deps on a bare Linux host)
+npm run e2e
+```
+
+(In the project's dev sandbox Playwright and Chromium are pre-installed globally and resolve through
+`NODE_PATH`, so those install steps are skipped there.) The specs are CommonJS (`*.e2e.cjs`) for that reason.
+The e2e suite needs no network: the seed video host is intercepted and served from `test/e2e/fixtures/sample.mp4`.
+
+### CI
+
+`.github/workflows/ci.yml` runs on every push and pull request:
+
+| Job | What it does |
+|---|---|
+| `test` | `npm test` on Node `22.x` and `lts/*` (no install step). |
+| `e2e` | `npm install`, `npx playwright install --with-deps chromium`, `npm run e2e` on Node 22; uploads the run output on failure. |
+| `docker` | `docker compose build` and `up --wait`, checks `/api/health`, registers a user and uploads a file (logging in as the seeded `admin@lms.local`), then `down` / `up` and checks both persisted in the volumes. |
+
+## API reference (Sprint 1 additions)
+
+JSON in and out. Authenticated routes take `Authorization: Bearer <token>` (from `POST /api/auth/login`).
+Errors are `{ "error": "<message>" }` with the HTTP status. The existing course, lesson, quiz, report and
+appraisal routes are unchanged and live in `server/server.js`.
+
+### `GET /api/health`
+No auth. Used by the Docker `HEALTHCHECK` and the CI `docker` job. Never cached (`Cache-Control: no-store`).
+- **200** `{ "status": "ok", "db": "ok" }`
+- **503** `{ "status": "error", "db": "error" }` when the database query fails.
+
+### `POST /api/auth/login` (changed)
+No auth. Body `{ "email", "password" }`.
+- **200** `{ "token", "user" }`; resets the failed-attempt counter.
+- **401** `Invalid email or password`: wrong password (attempts 1–5; the 5th one locks the account for 15 minutes), or unknown/inactive email (nothing is recorded).
+- **423** `{ "error": "Account locked. Try again later or ask your administrator to reset your password.", "locked_until": "2026-11-30T10:15:00.000Z" }` while locked, whatever password was sent.
+
+### `POST /api/auth/reset/check`
+No auth. Read-only pre-check used by the reset page; never consumes the token. Body `{ "token" }`.
+- **200** `{ "valid": true, "email_hint": "l•••@lms.local", "expires_at": "<ISO 8601>" }`
+- **400** `Invalid or expired reset link` for an unknown, used, expired or malformed token (one response for all, on purpose).
+
+### `POST /api/auth/reset`
+No auth. Body `{ "token", "password" }`.
+- **200** `{ "ok": true }`. Sets the password, clears the lock and failed-attempt count, marks the token used and revokes **all** the user's sessions. No auto-login.
+- **400** `Invalid or expired reset link` (the token must be 64 lowercase hex characters, unused and unexpired).
+- **400** `Password must be at least 6 characters`; the token stays usable.
+
+### `GET /api/users` (changed)
+Admin, instructor, manager (a manager sees only their direct reports). Each item now also has
+`"locked": true|false` and `"locked_until": "<ISO 8601>" | null` (`null` unless currently locked).
+The failed-attempt count is never exposed, and `/api/me` and the login response never include lock fields.
+
+### `POST /api/users/:id/unlock`
+Admin only; empty body. Clears the lock and failed-attempt count; idempotent.
+- **200** `{ "ok": true }` · **403** for non-admins · **404** `User not found`
+
+### `POST /api/users/:id/reset-link`
+Admin only; empty body. Deletes the user's earlier unused links, then issues a new one valid for 24 hours.
+Allowed for inactive users too (a reset does not reactivate them).
+- **201** `{ "url": "https://lms.example.com/#/reset/<64 hex chars>", "expires_at": "<ISO 8601, now + 24 h>" }`
+- **403** for non-admins · **404** `User not found`
+
+The origin of `url` is `PUBLIC_URL` when set, otherwise `http(s)://<Host header>`.
+
+### `GET /api/notifications`
+Any logged-in user (**401** without a token). Items are sorted by `due_date` ascending
+(ties: `type`, `course_title`, `user_name`); `count` is the number of items.
+
+```json
+{ "count": 3, "items": [
+  { "type": "overdue",      "course_id": 1, "course_title": "…", "due_date": "2026-11-20" },
+  { "type": "team_overdue", "user_id": 5, "user_name": "Lina Lee", "course_id": 1, "course_title": "…", "due_date": "2026-11-25" },
+  { "type": "due_soon",     "course_id": 2, "course_title": "…", "due_date": "2026-12-02" } ] }
+```
+
+- `due_soon`: own incomplete enrollment on a published course, due today up to 3 days ahead (UTC).
+- `overdue`: own incomplete enrollment, due date before today.
+- `team_overdue`: managers only; an overdue incomplete enrollment of an active direct report (`users.manager_id`).
+  Admins and instructors get only their own items.
+
+## Architecture
+
+```
+server/db.js             schema (14 tables), idempotent migrations (addColumn), password hashing, seed data
+server/server.js         router, auth (bearer sessions, lockout, reset links), REST API, health check,
+                         progress engine, static + range serving
+server/notifications.js  getNotifications(user): due-date notifications computed per request (ADR-0002)
+public/                  index.html, app.js (hash-routed SPA incl. reset page and notifications bell),
+                         styles.css (light/dark, responsive)
+test/*.test.js           npm test: api (locking, anti-skip, grading, certificates, permissions), appraisals,
+                         auth (lockout, reset links), health, notifications
+test/e2e/                npm run e2e: helpers.cjs (shared Playwright harness), *.e2e.cjs specs
+                         (journeys, auth, notifications), fixtures/sample.mp4
+scripts/                 backup.sh, restore.sh (also shipped in the Docker image)
+Dockerfile, docker-compose.yml, .dockerignore
+.github/workflows/ci.yml CI: test, e2e, docker jobs
+docs/                    adr/ (decisions), ops/runbook.md, scrum/ (backlog, sprints, retros),
+                         design/ (UX specs), qa/ (test plans, bugs)
+```
+
+Key tables: `users` (incl. `failed_logins`, `locked_until`), `courses`, `modules`, `lessons`, `quizzes`,
+`questions`, `enrollments`, `lesson_progress`, `quiz_attempts`, `certificates`, `competencies`, `appraisals`,
+`sessions`, `password_resets` (hashed reset tokens). Schema changes are additive migrations that run at start-up.
+
+### Architecture decisions
+
+- [ADR-0001](docs/adr/0001-dev-dependencies-for-testing.md): dev-only dependencies for testing (Playwright); zero runtime dependencies stays.
+- [ADR-0002](docs/adr/0002-computed-notifications.md): in-app notifications are computed at request time, not stored.
+- [ADR-0003](docs/adr/0003-account-lockout-and-reset-tokens.md): account lockout state and admin-issued reset tokens.
+
+## Production notes
+- Run it behind HTTPS (the Compose `https` profile with Caddy, or nginx). Set `PUBLIC_URL` and, as needed, `PORT` and `LMS_DB`.
+- Change or deactivate the demo accounts, schedule `scripts/backup.sh` and copy the archives off the host. See the [runbook](docs/ops/runbook.md).
+- For large video libraries, put files on S3 or a CDN and paste their URLs. YouTube/Vimeo embeds would need a player adapter that reports progress.
+- SQLite works for hundreds of concurrent users. The SQL is portable to Postgres if you need more.

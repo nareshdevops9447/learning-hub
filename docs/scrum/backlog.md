@@ -1,0 +1,343 @@
+# Product Backlog: Learning Hub LMS
+Owner: product-owner · Ordered by priority (top = next). Format and rules: `.claude/agents/product-owner.md`.
+
+**Sprint 1 candidates (capacity 20, planned 18 points, estimates confirmed by tech lead at Sprint 1 planning):** LMS-1 (3), LMS-2 (5), LMS-7 (5), LMS-3 (5).
+**Proposed Sprint 1 goal:** Make Learning Hub safe to release: every change is built, containerised and regression-tested automatically, accounts are protected by lockout and admin-issued password resets, and learners and managers are warned in-app before compliance training goes overdue.
+If capacity runs short, LMS-3 is the scope to drop (it is last in order).
+
+**Sprint 1 review (PO, 2026-11-30).** Evidence: `npm test` 45/45, `npm run e2e` 28/28 (journeys 11, auth 9, notifications 8), tech-lead review (0 Blocker; M1 and M2 closed), UX review (0 Blocker, all Majors fixed), QA "Ready for PO acceptance" for LMS-2, LMS-7 and LMS-3, BUG-1 fixed.
+| Story | Verdict | Points burned |
+|---|---|---|
+| LMS-2 | Accepted | 5 |
+| LMS-7 | Accepted | 5 |
+| LMS-3 | Accepted | 5 |
+| LMS-1 | Accepted with conditions (AC1 accepted; AC2 and AC3 unverified until the first green GitHub Actions run) | 0 now; 3 when the conditions are met |
+Sprint-close condition for all four (DoD #6): devops finalises the `CHANGELOG.md` 1.1.0 entry (drop "release candidate", remove the stale "notifications e2e in progress" known issue) and fixes the README image line (`node:22-alpine` → the pinned `node:22.23.5-alpine3.24`).
+
+**Proposed Sprint 2 goal:** Close the security and data-quality gaps found in Sprint 1 (sessions revoked on every password change, validated emails and due dates, fully parameterised SQL, automated dependency updates), prove the container and CI pipeline on a real run, and find out whether YouTube/Vimeo lessons can keep the anti-skip rule.
+Sprint 2 candidates (in order): LMS-1 conditions (carry-over, ~0 pts), LMS-9, LMS-8, LMS-11, LMS-10, LMS-12, LMS-13. About 11 points by PO guess; the team estimates at planning. Remaining capacity: LMS-6 once it has acceptance criteria (stakeholder question).
+
+### LMS-1: Health endpoint, Docker image and CI pipeline
+- **Type:** Tech debt · **Priority:** Must · **Estimate:** 3 · **Status:** Accepted with conditions (Sprint 1 review, 2026-11-30); not Done until the conditions below are met
+- **As an** admin **I want** the LMS to run in a container with automated tests on every change **so that** releases are repeatable and safe.
+- **Acceptance criteria**
+  1. Given the server is running, When `GET /api/health` is called without auth, Then it returns 200 `{ "status": "ok", "db": "ok" }`.
+  2. Given the repo, When `docker compose up` runs, Then the app is reachable on port 3000 and data and uploads persist in volumes across restarts.
+  3. Given a push or pull request, When CI runs, Then `npm test` runs on Node 22 and the build fails on any test failure.
+- **Notes / out of scope:** Sprint 0 retro action item (devops-engineer). CI should also run `npm run e2e` once LMS-2 lands (can be added in the same sprint). No deployment/release pipeline.
+- **PO review (Sprint 1, 2026-11-30):**
+  - AC1 **met**: `test/health.test.js` covers 200 without auth, ignored bad token, other methods 404, and 503 without a stack log.
+  - AC2 **not verified**: there is no Docker daemon here. The automated check exists (CI `docker` job: build, `up --wait`, health, register a user + upload a file, `down` without `-v`, `up`, verify both persisted) and the tech lead reviewed the image and compose files statically. A test that has never run is not evidence, so AC2 is not accepted yet.
+  - AC3 **not verified**: `ci.yml` is correct on review (matrix 22.x and lts/*, `npm test`, pipefail fixed in M1), but it has never run, and the project is not yet a git repository with a GitHub remote.
+  - **Decision:** not rejected and not split, because all the work is built and the remaining gap is evidence, not code. Points do not burn until the conditions are met.
+  - **Conditions for Done:** (1) the first GitHub Actions run on the default branch is green for all three jobs (`test` x2, `e2e`, `docker`); (2) one deliberate red build (a failing test on a throwaway branch) shows CI fails, per the LMS-1 test plan AC3 (neg); (3) the README image line matches the pinned Dockerfile tag; (4) the CHANGELOG known-issue line is updated with the result. If (1) or (2) fails, the story goes back to Ready for Sprint 2 with a bug for the failing job.
+- **Design notes (tech-lead):**
+  - **Endpoint** `GET /api/health`: no auth. Runs `db.prepare('SELECT 1 AS ok').get()`. Success returns 200 `{ "status": "ok", "db": "ok" }`. If the query throws, return 503 `{ "status": "error", "db": "error" }` and do not log a stack per probe. Register it in `server/server.js` before the auth routes. `Cache-Control: no-store` is already set by `send()`.
+  - **Schema:** none.
+  - **Container** (new files `Dockerfile`, `.dockerignore`, `docker-compose.yml`):
+    - Base `node:22-alpine`. Copy `package.json`, `server/` and `public/` only. **No `npm install`**: there are zero runtime dependencies, so devDependencies (Playwright, ADR-0001) can never reach the image.
+    - Run as the non-root `node` user. `ENV LMS_DB=/app/data/data.db PORT=3000`. `mkdir -p /app/data /app/uploads && chown node:node` both **in the image**, so that named volumes inherit the ownership. Without this the server cannot write to them, because `server.js` creates `uploads/` under the app root (`/app/uploads`).
+    - `HEALTHCHECK` uses `node -e "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"`, which avoids relying on busybox wget.
+    - `CMD ["node","--disable-warning=ExperimentalWarning","server/server.js"]`.
+    - Compose: service `lms` with `ports: "3000:3000"` and named volumes `lms-data:/app/data` and `lms-uploads:/app/uploads`. An optional Caddy service goes under a `profiles: [https]` key, so the default `up` stays simple.
+    - `.dockerignore`: `node_modules`, `data.db*`, `uploads/*` (keep `.gitkeep`), `.git`, `test/`, `docs/`, `.claude/`.
+  - **CI** (`.github/workflows/ci.yml`): on `push` and `pull_request`.
+    - Job `test`: matrix Node `22.x` and `lts/*`, `actions/setup-node`, `npm test`. No install step is needed.
+    - Job `e2e`, added in a later task once `npm run e2e` exists: Node 22, `npm install --no-audit --no-fund`, `npx playwright install --with-deps chromium`, `npm run e2e`, and upload the traces/screenshots directory on failure.
+    - Optional job `docker`: `docker build .`, then run the container and curl `/api/health`. This proves AC2 on CI, since it cannot be proven locally.
+  - **Where code goes:** `server/server.js` (1 route), `test/health.test.js` (new; do not edit `test/api.test.js`), and the devops files above. `docs/ops/runbook.md` covers deploy, rollback, backup/restore and volumes.
+  - **Risks:**
+    - The Docker daemon is not running in the dev sandbox. The `docker` and `docker compose` v5 CLIs exist, so devops can run `docker compose config -q` for syntax but cannot build or run the image. AC2 must therefore be verified on CI or by the stakeholder.
+    - Exposing `/api/health` without auth is fine because it reveals nothing beyond "up".
+
+### LMS-2: Browser end-to-end regression suite
+- **Type:** Tech debt · **Priority:** Must · **Estimate:** 5 (raised from 3 by tech lead: the seed videos are on an external host that is blocked in this environment and in offline CI, so the video anti-skip journey needs a local fixture and request interception) · **Status:** Accepted (Sprint 1 review, 2026-11-30)
+- **As a** team **we want** automated browser tests of the key journeys **so that** UI regressions are caught before release.
+- **Acceptance criteria**
+  1. Given `npm run e2e`, Then Playwright covers login per role, enrol, complete a text lesson, the video anti-skip check, passing a quiz, viewing the certificate, the manager report, and the appraisal flow.
+  2. Given any page error during the run, Then the suite fails.
+  3. Given the suite runs, Then it starts its own server on a temp DB (`LMS_DB` in a temp dir, non-default `PORT`) and never touches `data.db`.
+- **PO review (Sprint 1, 2026-11-30):** Accepted. AC1: all 8 journeys in `test/e2e/journeys.e2e.cjs` (login per role, enrol, text lesson, video anti-skip both halves, quiz, certificate incl. public verify, manager report, appraisal flow). AC2: every test ends with `assertNoPageErrors`, and a meta-test proves the collector catches errors. AC3: first and last tests prove the temp DB, non-default port and untouched `data.db`. 28/28 green in the full run; CI `e2e` job fails on failure (M1 fixed). Bonus value: the suite found BUG-1 (fixed). Note: CI-side green run is covered by LMS-1's condition.
+- **Notes / out of scope:** Sprint 0 retro action item (qa-engineer). Assumption: Playwright is a **devDependency** only, so the zero-runtime-dependency rule still holds; tech lead decides whether this needs an ADR. Should land early in the sprint: LMS-7 and LMS-3 have UI and their DoD requires e2e coverage in `test/e2e/`.
+- **Design notes (tech-lead):** see **ADR-0001** (Playwright as a devDependency).
+  - **package.json:**
+    - Add `"devDependencies": { "playwright": "1.63.0" }`. Pin it exactly, matching the version pre-installed globally here.
+    - Add script `"e2e": "node --test --test-concurrency=1 test/e2e/*.e2e.cjs"`. `npm test` keeps its glob `test/*.test.js`, so e2e files are never picked up by `npm test`.
+    - **Do not run `npm install` or `playwright install` locally.** `require('playwright')` already resolves through the global `NODE_PATH`, and the browsers are in `/opt/pw-browsers` (`PLAYWRIGHT_BROWSERS_PATH`).
+  - **Files must be CommonJS `.cjs`:** the package is `"type": "module"`, and ESM `import` ignores `NODE_PATH`, so `require()` from `.cjs` is what makes the global install resolvable.
+    - `test/e2e/helpers.cjs`:
+      - `startServer()` picks a free port (`net.createServer().listen(0)`), makes a `fs.mkdtempSync` dir, and spawns `node server/server.js` with `{ PORT, LMS_DB: <tmp>/e2e.db }`.
+      - It waits until `GET /api/health` returns 200. Until LMS-1's route lands, it falls back to any HTTP response from `/api/me`.
+      - It returns `{ base, stop }`, and `stop()` kills the child and removes the tmp dir.
+      - `newPage(browser)` attaches `page.on('pageerror')` and `page.on('console', m => m.type()==='error')` collectors. Every test ends by asserting that both are empty (AC2).
+      - `login(page, email, pw)` fills `[name=email]` and `[name=password]`. **Select by form field names and roles, not by visible copy**, because LMS-7 changes the login page copy in this sprint.
+    - `test/e2e/journeys.e2e.cjs` holds the 8 journeys from AC1. Use `node:test` (`describe`/`test`), with one browser per file (`chromium.launch()`), `trace: 'off'`, and `before`/`after` hooks for the server.
+  - **Video anti-skip journey:**
+    - Seed videos point to `commondatastorage.googleapis.com`, which **returns 403 through this sandbox's proxy**. Intercept `https://commondatastorage.googleapis.com/**` with `page.route` and fulfil it from a committed fixture `test/e2e/fixtures/sample.mp4`. Generate it once with the system `ffmpeg` (`/usr/bin/ffmpeg`): 16 s, 160x120, 10 fps, H.264 (Chromium here reports `canPlayType('video/mp4')` = probably), size under 100 KB.
+    - Seed lesson durations are 15 s, so the fixture must be at least 15 s.
+    - The test asserts two things:
+      1. Seeking to the end (`video.currentTime = duration`) followed by a heartbeat does **not** complete the lesson.
+      2. Real playback does complete it (`playbackRate = 2` is allowed by the server cap of 2.05x, so it takes about 7 s).
+    - Also route-abort any other external host, so the suite is offline-safe.
+  - **Schema / API:** none. The suite never touches `data.db` or the repo `uploads/` (AC3), so it does not upload files.
+  - **Risks:**
+    - Flaky video timing. Use `expect`-style polling on the API (`GET /api/courses/:id`) rather than fixed sleeps.
+    - The UI changes in G2 and G3 (LMS-7 and LMS-3 edit `public/app.js`). The journeys are the regression net, so rerun them after each UI group.
+    - CI runner time is about 1 to 2 minutes.
+
+### LMS-7: Account lockout and admin-issued password reset
+- **Type:** Story · **Priority:** Must · **Estimate:** 5 (confirmed by tech lead) · **Status:** Accepted (Sprint 1 review, 2026-11-30)
+- **As a** user **I want** my account locked after repeated failed logins, and a way to regain access when I forget my password **so that** my account is protected against password guessing and I am not stuck when I forget it.
+- **As an** admin **I want** to issue a one-time reset link and unlock accounts **so that** I can restore access without knowing or choosing the user's password.
+- **Acceptance criteria**
+  *Lockout*
+  1. Given an active user with 0 failed attempts, When `POST /api/auth/login` is called 5 times in a row with the correct email and a wrong password, Then attempts 1–5 each return 401 `Invalid email or password`, and the account is now locked for 15 minutes.
+  2. Given a locked account, When `POST /api/auth/login` is called with the **correct** password, Then it returns 423 with message `Account locked. Try again later or ask your administrator to reset your password.` and no session token is created.
+  3. Given a user with 1–4 failed attempts, When they log in with the correct password, Then it returns 200 with a token and their failed-attempt count is reset to 0.
+  4. Given a locked account whose 15-minute lock has expired (tests may set the lock expiry in the past directly in the DB), When the user logs in with the correct password, Then it returns 200 and the failed-attempt count is 0.
+  5. Given a login with an email that does not exist, When it is called any number of times, Then it always returns 401 `Invalid email or password` (never 423) and nothing is stored.
+  6. Given an admin, When `POST /api/users/:id/unlock` is called, Then it returns 200, the user's lock and failed-attempt count are cleared, and the user can log in immediately. Given a non-admin, Then the same call returns 403.
+  7. Given an admin, When `GET /api/users` is called, Then each user includes `locked: true|false`.
+  *Admin-issued reset link*
+  8. Given an admin, When `POST /api/users/:id/reset-link` is called, Then it returns 201 `{ "url": "<origin>/#/reset/<token>", "expires_at": "<ISO datetime 24h from now>" }`, where the token is at least 32 random bytes hex-encoded.
+  9. Given an instructor, manager or learner, When they call `POST /api/users/:id/reset-link`, Then it returns 403. Given an unknown user id, Then an admin gets 404.
+  10. Given a second reset link is issued for the same user, Then the earlier unused link no longer works (only the newest link is valid).
+  11. Given a valid unused token, When `POST /api/auth/reset` is called without auth with `{ "token", "password" }` and a password of 6+ characters, Then it returns 200, the new password works for login, the old password returns 401, the user's lock and failed-attempt count are cleared, and **all** of that user's existing sessions are revoked (an old bearer token now gets 401 on `GET /api/me`).
+  12. Given a token that is already used, expired (tests may set expiry in the past in the DB), or unknown, When `POST /api/auth/reset` is called, Then it returns 400 `Invalid or expired reset link` and no password changes.
+  13. Given a valid token and a password shorter than 6 characters, When `POST /api/auth/reset` is called, Then it returns 400 `Password must be at least 6 characters` and the token stays usable.
+  14. Given the database, Then reset tokens are stored only as a hash (SHA-256), never in plain text.
+  *UI*
+  15. Given an admin on the Users page, When they click "Create reset link" for a user, Then a dialog shows the link with a Copy button and its expiry; locked users show a "Locked" badge and an "Unlock" button.
+  16. Given anyone opens `/#/reset/<token>`, When they enter a new password twice (matching, 6+ chars) and submit, Then they see a success message and a link to log in; mismatched passwords show an inline error without calling the API; an invalid/expired link shows `This reset link is invalid or has expired. Ask your administrator for a new one.`
+  17. Given the login page, Then it shows the text "Forgot your password? Ask your administrator for a reset link.", and a 423 response is shown as the lock message from criterion 2.
+- **Notes / out of scope:**
+  - Decision (stakeholder pre-approved): there is **no email server**, so self-service "email me a link" is out of scope. The admin generates the link and hands it to the user out-of-band (chat, in person). Email delivery can be a later story.
+  - Assumptions: lockout threshold 5 **consecutive** failures, lock duration 15 minutes, link valid 24 hours, single use. A locked account returns 423 even with the right password; this tells an attacker that the email exists, which we accept for an internal LMS (unknown emails stay 401, crit. 5).
+  - Builds on existing code: `POST /api/auth/login` and `PUT /api/users/:id` in `server/server.js` (admins can already overwrite a password; that stays). New columns/table go in idempotent migrations in `server/db.js`.
+  - Inactive users (`active = 0`) still cannot log in after a reset; reactivation is unchanged.
+  - Out of scope: user-chosen self-service reset, password-strength rules beyond 6 chars, audit log, CAPTCHA, IP-based rate limiting.
+  - UX spec: `docs/design/LMS-7-lockout-password-reset.md`. Design: ADR-0003.
+- **PO review (Sprint 1, 2026-11-30):** Accepted. AC1–AC14: one named test each in `test/auth.test.js` (plus the double-submit race, the reset pre-check, inactive users and idempotent migrations). AC15–AC17: `test/e2e/auth.e2e.cjs` (9 tests: hint, 423 via the UI, Locked/Unlock, non-admins see no actions, link → copy → reset → sign in, malformed token, signed-in edge case, 375px light/dark, HTML-name escaping). Tech review clean on lockout and tokens; UX Majors M2 (sign-in labels) fixed. Follow-ups outside this story's scope: LMS-9 (admin password overwrite), LMS-10 (email validation).
+- **Design notes (tech-lead):** see **ADR-0003** (lockout and reset-token design).
+  - **Migrations** (in `server/db.js`, after the main `db.exec` and before `seed()`). SQLite has no `ADD COLUMN IF NOT EXISTS`, so add a helper:
+    ```js
+    function addColumn(table, column, ddl) {
+      if (!db.prepare(`PRAGMA table_info(${table})`).all().some(c => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+    }
+    addColumn('users', 'failed_logins', 'failed_logins INTEGER NOT NULL DEFAULT 0');
+    addColumn('users', 'locked_until', 'locked_until TEXT');          -- SQLite UTC 'YYYY-MM-DD HH:MM:SS', NULL = not locked
+    db.exec(`CREATE TABLE IF NOT EXISTS password_resets (
+      id INTEGER PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      token_hash TEXT NOT NULL UNIQUE,                                 -- sha256(token) hex; plaintext never stored (AC14)
+      created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      expires_at TEXT NOT NULL,                                        -- datetime('now','+24 hours')
+      used_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_password_resets_user ON password_resets(user_id);`);
+    ```
+    Store every timestamp in SQLite `datetime('now')` format and compare in SQL, the same way `sessions.expires_at` works. Convert to ISO only in API output, using `sqlTime()`: `new Date(sqlTime(x)).toISOString()`. Constants: `MAX_FAILED_LOGINS = 5`, `LOCK_MINUTES = 15`, `RESET_TTL_HOURS = 24`.
+  - **`POST /api/auth/login`** (changed; no auth). Body `{ email, password }`.
+    1. `u = SELECT * FROM users WHERE email = ? AND active = 1`. If there is no row, return **401** `Invalid email or password` and write nothing (AC5; inactive users behave the same way).
+    2. If `u.locked_until > datetime('now')`, return **423** `{ "error": "Account locked. Try again later or ask your administrator to reset your password.", "locked_until": "<ISO 8601 UTC>" }`. Do not verify the password, do not increment the counter and do not extend the lock (AC2). The 423 is returned whatever password was sent.
+       - `locked_until` was agreed with the UX spec so the UI can show the minutes remaining. It discloses nothing beyond what the 423 already does. Build it with `send(res, 423, {...})`, not `fail()`, because `fail` only carries a message.
+    3. If `locked_until` is set but in the past, treat the account as fresh: `UPDATE users SET failed_logins = 0, locked_until = NULL` before step 4 (AC4).
+    4. If the password is wrong, run this single atomic statement, which is safe under concurrent requests, and then return **401** `Invalid email or password`. The 5th failure also returns 401 (AC1):
+       `UPDATE users SET failed_logins = failed_logins + 1, locked_until = CASE WHEN failed_logins + 1 >= 5 THEN datetime('now','+15 minutes') ELSE NULL END WHERE id = ?`
+    5. If the password is right, `UPDATE users SET failed_logins = 0, locked_until = NULL` and return **200** `{ token, user }` (AC3).
+    - Extend `publicUser()` to also strip `failed_logins` and `locked_until`, and use it in `authenticate()`, so `/api/me` and the login response never leak them.
+  - **`GET /api/users`** (changed): add `(u.locked_until IS NOT NULL AND u.locked_until > datetime('now')) AS locked` and `u.locked_until` to the select.
+    - Map `locked` to a boolean.
+    - Response items gain `"locked": true|false` (AC7) and `"locked_until": "<ISO>"|null`. Return `null` when the user is not currently locked; this is used for the badge tooltip in the UX spec.
+    - Do not expose `failed_logins`.
+  - **`POST /api/users/:id/unlock`**: `roles('admin')`, empty body.
+    - Unknown id returns 404 `User not found`. A non-admin gets 403 (from `roles`).
+    - `UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = ?` returns **200** `{ "ok": true }`. It is idempotent (AC6).
+  - **`POST /api/users/:id/reset-link`**: `roles('admin')`, empty body.
+    - Unknown id returns 404. Instructor, manager or learner gets 403 (AC9).
+    - In `tx()`:
+      1. `DELETE FROM password_resets WHERE user_id = ? AND used_at IS NULL`, so only the newest link is valid (AC10).
+      2. `token = crypto.randomBytes(32).toString('hex')` (64 hex chars).
+      3. `INSERT (user_id, token_hash = sha256hex(token), created_by = req.user.id, expires_at = datetime('now','+24 hours'))`.
+    - Response **201** `{ "url": "<origin>/#/reset/<token>", "expires_at": "2026-12-01T10:00:00.000Z" }` (AC8).
+    - `<origin>` is `process.env.PUBLIC_URL` (trailing `/` stripped) if set, otherwise `` `${req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${req.headers.host}` ``. Document `PUBLIC_URL` in the README.
+    - Issuing a link for an inactive user is allowed. A reset does not reactivate the user (see Notes).
+  - **`POST /api/auth/reset/check`** (token pre-check; no auth). Body `{ token }`.
+    - Returns **200** `{ "valid": true, "email_hint": "l•••@lms.local", "expires_at": "<ISO>" }`, or **400** `{ "error": "Invalid or expired reset link" }` for any unknown, used, expired or malformed token. It is read-only and never consumes the token.
+    - The reset page calls it on load and shows the invalid state (UX spec 3.4) straight away.
+    - `email_hint` is the first character of the local part, then `•••`, then `@` and the domain. Only someone holding a valid 256-bit token sees it, and that person could reset the password anyway, so it reveals nothing new.
+    - *Changed from the orchestrator and UX request (`GET /api/auth/reset/:token`, 410/404):*
+      1. **POST with the token in the body, not GET with the token in the path.** The path of a GET is written to reverse-proxy access logs (the Caddy/nginx setup in the runbook), which would leave a live 24-hour credential in plain text in log files. That undoes AC14 (hash-only storage).
+      2. **A single 400 rather than 410/404.** This keeps the uniform behaviour of AC12 and UX spec §3.4 / line 206 ("expired, used and unknown share one message on purpose"), and avoids a used-vs-never-existed oracle.
+    - Frontend token format check: use exactly `/^[0-9a-f]{64}$/` (lowercase, as issued), not `{64,}`. Anything else goes straight to the invalid state.
+  - **`POST /api/auth/reset`**: no auth. Body `{ token, password }`.
+    1. If `String(token)` does not match `/^[0-9a-f]{64}$/`, or there is no row `WHERE token_hash = sha256hex(token) AND used_at IS NULL AND expires_at > datetime('now')`, return **400** `Invalid or expired reset link` (AC12).
+    2. If `String(password).length < 6`, return **400** `Password must be at least 6 characters`. The token is untouched (AC13).
+    3. In `tx()`:
+       - `UPDATE password_resets SET used_at = datetime('now') WHERE id = ? AND used_at IS NULL`. If `changes !== 1`, return 400 `Invalid or expired reset link`. This protects against a double-submit race.
+       - `UPDATE users SET password_hash = ?, failed_logins = 0, locked_until = NULL WHERE id = ?`.
+       - `DELETE FROM sessions WHERE user_id = ?` (AC11).
+    4. Return **200** `{ "ok": true }`. Do not auto-login; the user signs in with the new password.
+    - The frontend `api()` helper does not log out on 401 or 400 for `/api/auth/*`, so the reset page error handling works as is.
+  - **UI** (in `public/app.js`, plus `public/styles.css` if the UX spec needs a dialog style). Follow `docs/design/` (ux-designer).
+    - `renderLogin`: add the static "Forgot your password? Ask your administrator for a reset link." line. 423 errors already render `err.message` in `#err`.
+    - New route `on('/reset/:token', fn, { public: true, bare: true })`. It works whether or not a user is logged in. It has two password inputs, does a client-side match and length check before calling the API, and shows success with a `#/login` link. Show the invalid-link copy on 400 `Invalid or expired reset link`.
+    - `/people` (admin only):
+      - Show a "Locked" badge (`badge bad`) and an "Unlock" button when `u.locked` is true.
+      - Add a "Create reset link" button that opens a dialog with a read-only input, a Copy button (`navigator.clipboard.writeText`, falling back to selecting the input text) and the expiry from `fmtDate`/`toLocaleString`.
+      - All values go through `esc()`.
+  - **Tests:**
+    - `test/auth.test.js` (new) covers AC1 to AC14. It may `import { db } from '../server/db.js'` after setting `LMS_DB` (same module instance as the server) to backdate `locked_until` and `expires_at`, and to assert that `token_hash` is 64 hex characters and never equals the plaintext token.
+    - Use **fresh users created via `POST /api/users`** for lockout tests, so the seeded accounts are never locked.
+    - `test/e2e/auth.e2e.cjs` covers AC15 to AC17.
+  - **Risks:**
+    1. **Lockout DoS:** anyone who knows an email can lock it for 15 minutes. This is accepted (see Notes); the admin can unlock.
+    2. **Host-header injection** into the reset URL. Only the admin sees the URL. Recommend setting `PUBLIC_URL` in production (runbook).
+    3. `PUT /api/users/:id` password overwrite does **not** revoke sessions today. This is out of scope; logged as follow-up candidate.
+    4. Timing: unknown emails skip scrypt, so response time reveals whether an email exists. This is accepted, consistent with the 423 disclosure.
+    5. The existing `test/api.test.js` does 1 bad login for `learner@`, which is well under the threshold.
+
+### LMS-3: Due-date reminders and overdue notifications
+- **Type:** Story · **Priority:** Should · **Estimate:** 5 (confirmed by tech lead) · **Status:** Accepted (Sprint 1 review, 2026-11-30)
+- **As a** learner **I want** in-app notifications when an assigned course is due within 3 days or is overdue **so that** I finish compliance training on time.
+- **As a** manager **I want** to be told when someone in my team has an overdue course **so that** I can follow up before it becomes a compliance issue.
+- **Acceptance criteria**
+  1. Given a learner with an incomplete enrollment whose `due_date` is today, tomorrow, or up to 3 days from today, When they call `GET /api/notifications`, Then the response contains an item `{ "type": "due_soon", "course_id", "course_title", "due_date" }` for it.
+  2. Given a learner with an incomplete enrollment whose `due_date` is before today, Then `GET /api/notifications` contains `{ "type": "overdue", "course_id", "course_title", "due_date" }` for it (a course due today is `due_soon`, not `overdue`, matching the existing overdue rule `due_date < date('now')`).
+  3. Given enrollments that are completed, have no due date, or are due in 4+ days, Then they produce no notification.
+  4. Given a manager whose direct report (`users.manager_id` = manager) has an incomplete overdue enrollment, When the manager calls `GET /api/notifications`, Then it contains `{ "type": "team_overdue", "user_id", "user_name", "course_id", "course_title", "due_date" }`. Overdue courses of users who are not their direct reports, or of inactive users, never appear.
+  5. Given the response, Then it has the shape `{ "count": <number of items>, "items": [...] }`, items sorted by `due_date` ascending, and each user only ever receives their own and (for managers) their direct reports' items. Unauthenticated calls get 401.
+  6. Given a learner completes the course (progress reaches 100%), When notifications are fetched again, Then that course's `due_soon`/`overdue` items and the manager's matching `team_overdue` item are gone.
+  7. Given a logged-in user with `count > 0`, When any page loads or the route changes, Then the header shows a bell with a badge showing the count (`9+` above 9); with `count = 0` the bell shows no badge.
+  8. Given the user clicks the bell, Then a panel lists each item with course title, due date and status text ("Due in N days" / "Due today" / "Overdue" / "<name>: overdue"); clicking a learner item opens the course, clicking a `team_overdue` item opens that learner's transcript. With no items it shows "You're all caught up".
+- **Notes / out of scope:**
+  - Assumption: notifications are **computed at request time** from `enrollments` (no notifications table, no scheduler, no push). This makes "cleared on completion" automatic. "Today" is the server's UTC date, consistent with the existing overdue calculation.
+  - Assumption: only direct reports count for managers (no skip-level). Admins/instructors get only their own learner items.
+  - Out of scope: email/push delivery (no email server), mark-as-read / dismiss, per-user notification settings, configurable "3 days" window.
+  - Builds on existing due-date/overdue logic in `server/server.js` (dashboard and transcript queries); reuse rather than duplicate.
+  - UX spec: `docs/design/LMS-3-due-date-notifications.md`. Design: ADR-0002.
+- **PO review (Sprint 1, 2026-11-30):** Accepted. AC1–AC6: `test/notifications.test.js` (unit and HTTP, including non-report, inactive report, unpublished course, 401, and completion clearing both learner and manager items). AC7–AC8: `test/e2e/notifications.e2e.cjs` (8 tests: badge = count, `9+`, no badge at 0, panel text and links, manager items to transcript, empty state, 375px topbar bell, completion clears after route change, failing request leaves the page usable). Tech-review M2 (missing e2e) is closed by that file. UX M5 (due dates a day early west of UTC) fixed, so cards and the bell agree. Follow-up: LMS-11 (due_date validation).
+- **Design notes (tech-lead):** see **ADR-0002** (computed, not stored, notifications).
+  - **Schema:** none. Optional index `CREATE INDEX IF NOT EXISTS idx_enrollments_user ON enrollments(user_id)` is not needed at current scale. `UNIQUE(user_id, course_id)` already indexes `user_id` first.
+  - **Code:** new module `server/notifications.js` exporting `getNotifications(user)`. It imports `db` from `./db.js` and returns `{ count, items }`. Only the route wiring goes in `server/server.js`: `route('GET', '/api/notifications', auth, (req, res) => send(res, 200, getNotifications(req.user)))`. Keeping the logic out of `server.js` lets it be built in parallel with LMS-7.
+  - **`GET /api/notifications`**: auth is any logged-in user. Unauthenticated calls get 401 from `authenticate` (AC5).
+    - Response 200:
+      ```json
+      { "count": 3, "items": [
+        { "type": "overdue",      "course_id": 1, "course_title": "…", "due_date": "2026-11-20" },
+        { "type": "team_overdue", "user_id": 5, "user_name": "Lina Lee", "course_id": 1, "course_title": "…", "due_date": "2026-11-25" },
+        { "type": "due_soon",     "course_id": 2, "course_title": "…", "due_date": "2026-12-02" } ] }
+      ```
+    - Own items, for every role:
+      ```sql
+      SELECT CASE WHEN date(e.due_date) < date('now') THEN 'overdue' ELSE 'due_soon' END AS type,
+             c.id AS course_id, c.title AS course_title, e.due_date
+      FROM enrollments e JOIN courses c ON c.id = e.course_id
+      WHERE e.user_id = ? AND e.completed_at IS NULL AND e.due_date IS NOT NULL AND e.due_date <> ''
+        AND c.published = 1 AND date(e.due_date) <= date('now', '+3 days')
+      ```
+      This matches AC1 to AC3. "Today" is `date('now')` (UTC), consistent with the dashboard rule `due_date < date('now')`.
+    - Team items, **only when `user.role === 'manager'`**. Admins and instructors get only their own items:
+      ```sql
+      SELECT 'team_overdue' AS type, u.id AS user_id, u.name AS user_name, c.id AS course_id, c.title AS course_title, e.due_date
+      FROM enrollments e JOIN users u ON u.id = e.user_id JOIN courses c ON c.id = e.course_id
+      WHERE u.manager_id = ? AND u.active = 1 AND e.completed_at IS NULL AND e.due_date IS NOT NULL AND e.due_date <> ''
+        AND c.published = 1 AND date(e.due_date) < date('now')
+      ```
+      This matches AC4. Always pass `user.id` as a bound parameter; never concatenate it as the dashboard does.
+    - Merge the two lists and sort with a deterministic tiebreak, done in JS: `due_date` ASC, then `type`, then `course_title`, then `user_name`. `count = items.length` (AC5).
+    - Completion clears items automatically, because `completed_at` is set by `recomputeProgress` at 100% (AC6).
+    - Decision: courses with `published = 0` are excluded, because a learner cannot open them. Unpublishing a course silently hides its reminders, which is acceptable.
+  - **UI** (`public/app.js`, `public/styles.css`; follow the UX spec in `docs/design/`):
+    - In `shell()`, render a bell button with `aria-label` "Notifications", `aria-expanded`, and a badge (`count > 9 ? '9+' : count`, hidden when 0). Place it in **both** the sidebar and the mobile `.topbar`, which shows at 860px or less, or in one shared header element visible in both layouts.
+    - After `shell()` renders on every route, call `api('/api/notifications')` without blocking the view. Ignore errors silently, because the 401 path already logs out (AC7).
+    - The panel lists items with these status texts:
+      - "Due today", "Due in N days" (N = whole UTC-day difference), "Overdue", "<name>: overdue".
+      - Learner items link `#/course/:course_id`, and `team_overdue` items link `#/people/:user_id` (AC8).
+      - Empty state: "You're all caught up".
+    - Close the panel on Escape, on outside click and on route change. All text goes through `esc()`.
+  - **Tests:**
+    - `test/notifications.test.js` (new). Insert enrollments with relative due dates via `POST /api/enrollments` as admin, using `new Date(Date.now() + n*864e5).toISOString().slice(0,10)` for n = -1, 0, 1, 3 and 4, plus null and a completed one.
+    - Cover a manager's direct report vs a non-report vs an inactive report, a 401, and that completion via the API removes the items.
+    - Keep dates in UTC to avoid midnight flakiness: compute the dates from the server's date, not the local date.
+    - `test/e2e/notifications.e2e.cjs` covers AC7 and AC8 at 375px.
+  - **Risks:**
+    1. `due_date` is free text from `POST /api/enrollments` (not validated). `date(x)` returns NULL for garbage, which yields no item. Follow-up: validate `YYYY-MM-DD` on assignment.
+    2. The fetch on every route change is cheap: two indexed queries.
+    3. UTC "today" vs the user's local date can be off by one near midnight. This is accepted per the Notes.
+
+### LMS-9: Admin password change revokes the user's sessions and clears the lock
+- **Type:** Story · **Priority:** Must · **Estimate:** 2 (PO guess; team to confirm) · **Status:** New
+- **As an** admin **I want** a password I set for a user to sign out every existing session of that user **so that** changing the password of a compromised account actually locks the attacker out.
+- **Acceptance criteria**
+  1. Given a user with an active session, When an admin calls `PUT /api/users/:id` with a new `password`, Then the user's old bearer token gets 401 on `GET /api/me`, and the new password works for login.
+  2. Given a locked user (or one with 1–4 failed attempts), When an admin sets a new password, Then `locked` is false and the failed-attempt count is 0.
+  3. Given an admin changes their **own** password through `PUT /api/users/:id`, Then their current session stays valid and all their other sessions are revoked.
+  4. Given `PUT /api/users/:id` without `password` (e.g. name or role change), Then no session is revoked and the lock is unchanged.
+- **Notes / out of scope:** Source: Sprint 1 tech review m4, ADR-0003 risk 3. Same transaction pattern as `POST /api/auth/reset`. Out of scope: revoking sessions on role change or deactivation (deactivation is already enforced per request).
+
+### LMS-8: Bind the manager scope as a SQL parameter in the dashboard and course report
+- **Type:** Tech debt · **Priority:** Should · **Estimate:** 1 (PO guess; team to confirm) · **Status:** New
+- **As a** team **we want** every SQL statement to use bound parameters **so that** the engineering rule in `CLAUDE.md` holds everywhere and nobody copies an unsafe pattern.
+- **Acceptance criteria**
+  1. Given `server/server.js`, When it is searched for SQL built by string concatenation with a user id (the dashboard manager scope and the course-report manager scope, tech review m3), Then none remain; both use `?` with `req.user.id` bound.
+  2. Given a manager, When they call `GET /api/dashboard` and `GET /api/reports/courses/:id`, Then they see exactly their direct reports, as before (existing tests stay green, plus one test per route asserting a non-report is absent).
+- **Notes / out of scope:** Source: Sprint 1 tech review m3. Same fix pattern as m1 in `GET /api/users`. No behaviour change.
+
+### LMS-11: Validate due dates when assigning courses
+- **Type:** Story · **Priority:** Should · **Estimate:** 2 (PO guess; team to confirm) · **Status:** New
+- **As a** manager **I want** an invalid due date rejected when I assign training **so that** reminders and overdue reports never silently miss an assignment.
+- **Acceptance criteria**
+  1. Given `POST /api/enrollments` with `due_date` that is not a real calendar date in `YYYY-MM-DD` (e.g. `2026-13-01`, `2026-02-30`, `next friday`), Then it returns 400 `Due date must be a valid date (YYYY-MM-DD)` and no enrollment is created or changed.
+  2. Given `due_date` omitted, null or empty, Then the enrollment has no due date (unchanged behaviour).
+  3. Given a valid date in the past, Then it is accepted (assigning already-overdue compliance training is legitimate) and the learner immediately gets an `overdue` notification.
+  4. Given the assignment form in the UI, Then it uses a date input and shows the API error inline.
+- **Notes / out of scope:** Source: LMS-3 design risk 1 (free-text `due_date` yields no notification). Out of scope: cleaning invalid dates already stored (QA to check whether any exist in the demo seed).
+
+### LMS-10: Validate email format on registration and user create/edit
+- **Type:** Story · **Priority:** Should · **Estimate:** 2 (PO guess; team to confirm) · **Status:** New
+- **As an** admin **I want** invalid email addresses rejected **so that** every account can sign in and reset hints and future email delivery work.
+- **Acceptance criteria**
+  1. Given `POST /api/auth/register`, `POST /api/users` or `PUT /api/users/:id` with an email that is not `local@domain` (no `@`, empty local part or domain, spaces, longer than 254 characters), Then the API returns 400 `Enter a valid email address` and nothing is stored.
+  2. Given a valid email with upper-case letters or surrounding spaces, Then it is stored trimmed and lower-cased, and login with any letter case works.
+  3. Given the Add/Edit user form and the register form, When the email is invalid, Then an inline field error is shown (UX pattern from LMS-7 reset page: `aria-invalid` + `aria-describedby`).
+- **Notes / out of scope:** Source: Sprint 1 tech review m8 (`emailHint` assumes `@`). Existing seeded accounts are valid. Decision needed from tech lead: whether existing mixed-case emails in a live DB need a migration (open point for refinement, not for the stakeholder). Out of scope: checking that the mailbox exists.
+
+### LMS-12: Automated dependency updates (Dependabot) and a committed lockfile
+- **Type:** Tech debt · **Priority:** Should · **Estimate:** 1 (PO guess; team to confirm) · **Status:** New
+- **As an** admin **I want** the base image, the test tooling and the CI actions kept up to date automatically **so that** security fixes reach us without anyone remembering to check.
+- **Acceptance criteria**
+  1. Given `.github/dependabot.yml`, Then it opens weekly update PRs for `docker` (the pinned `node:22.x-alpine` image), `npm` (devDependency `playwright`) and `github-actions`.
+  2. Given a Dependabot PR, When CI runs, Then all CI jobs run on it like any other PR.
+  3. Given `package-lock.json` is committed, Then the CI `e2e` job uses `npm ci` instead of `npm install` (ADR-0001 follow-up, item 7).
+- **Notes / out of scope:** Source: Sprint 1 tech review m9 and ADR-0001 item 7. Depends on LMS-1 condition (repository on GitHub). Out of scope: auto-merge.
+
+### LMS-13: Spike: can YouTube/Vimeo lessons keep the server-capped anti-skip rule?
+- **Type:** Spike · **Priority:** Should · **Estimate:** 2 (timebox) · **Status:** New
+- **As a** team **we want** to know whether third-party player events can feed the existing server-capped progress heartbeat **so that** LMS-4 can be made Ready or re-scoped.
+- **Acceptance criteria**
+  1. Given the timebox, Then the tech lead writes an ADR draft that answers: which player APIs (YouTube IFrame API, Vimeo Player SDK) expose current time and playback rate; whether the 2.05x server cap and the 90% rule still hold; what needs to be allowed in the CSP/network; and how e2e can run offline.
+  2. Given the findings, Then the PO updates LMS-4 with acceptance criteria (or marks parts Won't) in the same sprint.
+- **Notes / out of scope:** Unblocks LMS-4. No production code.
+
+### LMS-4: YouTube / Vimeo lessons with progress tracking
+- **Type:** Story · **Priority:** Should · **Estimate:** 5 · **Status:** New
+- **As an** instructor **I want** to use YouTube or Vimeo links as lesson videos **so that** I don't have to upload large files.
+- **Acceptance criteria**
+  1. Given a YouTube URL in a video lesson, When a learner plays it, Then progress, resume and the 90% anti-skip rule work exactly as they do for uploaded videos.
+  2. Given an unsupported URL, When the instructor saves, Then they see a clear validation error.
+- **Notes / out of scope:** Next sprint candidate. Needs a spike on whether the server-capped anti-skip rule can be honoured with third-party player events before it can be Ready.
+
+### LMS-6: Question bank and randomised quizzes
+- **Type:** Story · **Priority:** Could · **Estimate:** 5 · **Status:** New
+- **As an** instructor **I want** each attempt to draw N random questions from a larger pool **so that** retakes test understanding rather than memory.
+- **Notes / out of scope:** Needs acceptance criteria before it can be Ready. Moved above LMS-5: same priority, smaller.
+
+### LMS-5: Learning paths
+- **Type:** Story · **Priority:** Could · **Estimate:** 8 · **Status:** New
+- **As an** admin **I want** to group courses into an ordered learning path (e.g. "New hire onboarding") and assign it to people **so that** whole programmes are tracked as one.
+- **Acceptance criteria**
+  1. Given a path with 3 courses, When it is assigned, Then the user is enrolled in all 3, and the path progress is the average of the course progress.
+  2. Given a path is complete, Then a path certificate is issued.
+- **Notes / out of scope:** At 8 points this is at the DoR limit; consider splitting (assign path / path certificate) before refining.

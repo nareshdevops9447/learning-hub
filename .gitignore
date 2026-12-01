@@ -1,0 +1,30 @@
+# Dependencies
+node_modules/
+
+# Runtime state: SQLite database (incl. WAL/SHM) and user uploads
+data.db*
+*.db
+*.db-wal
+*.db-shm
+uploads/*
+!uploads/.gitkeep
+
+# Backups and archives
+backups/
+*.tar.gz
+
+# Test output
+test-results/
+playwright-report/
+e2e-output.log
+*.log
+
+# Secrets / per-environment config
+.env
+.env.*
+
+# OS / editor cruft
+.DS_Store
+
+# Claude Code: agents/ and commands/ are tracked; personal settings are not
+.claude/settings.local.json

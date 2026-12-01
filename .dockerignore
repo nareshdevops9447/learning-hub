@@ -1,0 +1,22 @@
+# Keep the build context small and free of state, secrets and dev tooling.
+.git
+.github
+.claude
+node_modules
+test/
+docs/
+data.db*
+*.db
+*.db-wal
+*.db-shm
+uploads/*
+!uploads/.gitkeep
+backups/
+*.tar.gz
+.env
+.env.*
+Dockerfile
+docker-compose.yml
+.dockerignore
+README.md
+CLAUDE.md

@@ -1,0 +1,1188 @@
+// Learning Hub — single-page front end (vanilla JS, no build step).
+const $ = (sel, el = document) => el.querySelector(sel);
+const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtDate = (d) => d ? new Date(String(d).includes('T') ? d : String(d).replace(' ', 'T') + 'Z').toLocaleDateString() : '—';
+const fmtTime = (s) => { s = Math.round(s || 0); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+const today = () => new Date().toISOString().slice(0, 10);
+
+// ---------------------------------------------------------------- state & API
+const state = { token: localStorage.getItem('lms_token'), user: null, cleanup: [] };
+
+async function api(path, { method = 'GET', body, raw, headers = {} } = {}) {
+  const opts = { method, headers: { ...headers } };
+  if (state.token) opts.headers.Authorization = `Bearer ${state.token}`;
+  if (raw) opts.body = raw;
+  else if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
+  const res = await fetch(path, opts);
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && !path.startsWith('/api/auth')) { logout(false); throw new Error('Please sign in again'); }
+  if (!res.ok) throw Object.assign(new Error(data.error || res.statusText), { status: res.status, data });
+  return data;
+}
+
+function toast(msg) {
+  const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg;
+  document.body.appendChild(t); setTimeout(() => t.remove(), 3200);
+}
+const isStaff = () => ['admin', 'instructor'].includes(state.user?.role);
+const canReport = () => ['admin', 'instructor', 'manager'].includes(state.user?.role);
+
+function progressBar(pct) {
+  return `<div class="progress ${pct >= 100 ? 'done' : ''}" title="${pct}%"><span style="width:${pct || 0}%"></span></div>`;
+}
+function statusBadge(e) {
+  if (!e) return '';
+  if (e.completed_at) return '<span class="badge ok">Completed</span>';
+  if (e.due_date && e.due_date < today()) return '<span class="badge bad">Overdue</span>';
+  if (e.progress > 0) return '<span class="badge info">In progress</span>';
+  return '<span class="badge">Not started</span>';
+}
+const palette = ['#4f46e5', '#0891b2', '#16a34a', '#c2410c', '#9333ea', '#be123c'];
+const thumb = (c) => c.thumbnail_url
+  ? `<div class="thumb" style="background:center/cover url('${esc(c.thumbnail_url)}')"></div>`
+  : `<div class="thumb" style="background:${palette[c.id % palette.length]}">${esc((c.title || '?')[0])}</div>`;
+
+/** Very small, safe markdown subset: headings, bold, italics, lists, links, paragraphs. */
+function md(src) {
+  const lines = esc(src || '').split('\n'); let html = '', list = null;
+  const inline = (s) => s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\*(.+?)\*/g, '<em>$1</em>')
+    .replace(/\[(.+?)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  const close = () => { if (list) { html += `</${list}>`; list = null; } };
+  for (const l of lines) {
+    let m;
+    if ((m = /^(#{1,3})\s+(.*)/.exec(l))) { close(); html += `<h${m[1].length + 1}>${inline(m[2])}</h${m[1].length + 1}>`; }
+    else if ((m = /^\s*[-*]\s+(.*)/.exec(l))) { if (list !== 'ul') { close(); html += '<ul>'; list = 'ul'; } html += `<li>${inline(m[1])}</li>`; }
+    else if ((m = /^\s*\d+\.\s+(.*)/.exec(l))) { if (list !== 'ol') { close(); html += '<ol>'; list = 'ol'; } html += `<li>${inline(m[1])}</li>`; }
+    else if (!l.trim()) close();
+    else { close(); html += `<p>${inline(l)}</p>`; }
+  }
+  close(); return html;
+}
+
+// ---------------------------------------------------------------- router
+const routes = [];
+const on = (pattern, fn, opts = {}) => routes.push({ re: new RegExp('^' + pattern.replace(/:(\w+)/g, '([^/]+)') + '$'), fn, ...opts });
+const go = (hash) => { location.hash = hash; };
+
+async function router() {
+  state.cleanup.splice(0).forEach(fn => { try { fn(); } catch {} });
+  const hash = location.hash.slice(1) || '/dashboard';
+  const r = routes.find(r => r.re.test(hash));
+  if (!r) return go('/dashboard');
+  let params;
+  // A malformed % escape (e.g. #/course/%E0%A4%A) makes decodeURIComponent throw: treat it as not found.
+  try { params = r.re.exec(hash).slice(1).map(decodeURIComponent); }
+  catch { return go('/dashboard'); }
+  if (!r.public && !state.user) {
+    if (state.token) { try { state.user = await api('/api/me'); } catch { return renderLogin(); } }
+    else return renderLogin();
+  }
+  if (r.bare || !state.user) { $('#root').innerHTML = '<div id="view"></div>'; }
+  else { shell(hash); loadNotifications(); }
+  const view = $('#view');
+  view.innerHTML = '<p class="muted">Loading…</p>';
+  try { await r.fn(view, ...params); }
+  catch (e) { view.innerHTML = `<div class="alert bad">${esc(e.message)}</div>`; }
+  window.scrollTo(0, 0);
+}
+window.addEventListener('hashchange', router);
+
+function shell(hash) {
+  const u = state.user;
+  const link = (href, label) => `<a href="#${href}" class="${hash.startsWith(href) ? 'active' : ''}">${label}</a>`;
+  $('#root').innerHTML = `
+  <div class="topbar"><button class="btn sm" id="menuBtn" aria-label="Menu">☰</button><strong>Learning Hub</strong><span class="spacer"></span>${bellHtml()}</div>
+  <div class="app">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand"><span class="logo">LH</span> Learning Hub${bellHtml()}</div>
+      <nav class="nav">
+        ${link('/dashboard', 'Dashboard')}
+        ${link('/catalog', 'Course catalog')}
+        ${link('/my-learning', 'My learning')}
+        ${link('/certificates', 'Certificates')}
+        ${link('/appraisals', 'Appraisals')}
+        ${canReport() ? `<div class="section">Manage</div>${link('/reports', 'Progress reports')}${link('/people', u.role === 'manager' ? 'My team' : 'People')}` : ''}
+        ${isStaff() ? link('/admin/courses', 'Course builder') : ''}
+      </nav>
+      <div class="userbox">
+        <div><strong>${esc(u.name)}</strong></div>
+        <div class="muted small">${esc(u.email)} · ${esc(u.role)}</div>
+        <button class="btn sm" id="logoutBtn" style="margin-top:.6rem">Sign out</button>
+      </div>
+    </aside>
+    <main id="view"></main>
+  </div>`;
+  $('#logoutBtn').onclick = () => logout(true);
+  $('#menuBtn').onclick = () => $('#sidebar').classList.toggle('open');
+  $$('#sidebar a').forEach(a => a.addEventListener('click', () => $('#sidebar').classList.remove('open')));
+  bindBell();
+}
+
+// ---------------------------------------------------------------- LMS-3: notifications bell
+// Fetched in the background on every router() run (no polling); the panel reuses the last result.
+// While a refresh is in flight the last good result (for the same user) stays shown, so the badge does not flicker.
+const notif = { data: null, userId: null, error: false, loading: false, seq: 0 };
+const notifData = () => (notif.data && notif.userId === state.user?.id ? notif.data : null);
+const BELL_SVG = '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>';
+const CLOCK_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
+const bellHtml = () => `<div class="bell"><button type="button" class="btn sm bell-btn" aria-expanded="false" aria-controls="notifPanel" aria-label="Notifications">${BELL_SVG}<span class="bell-count" aria-hidden="true" hidden></span></button></div>`;
+/** Date-only 'YYYY-MM-DD' → e.g. "3 Dec 2026", formatted in UTC so it never shifts a day. */
+const fmtDueDate = (d) => {
+  const t = Date.parse(String(d || '').slice(0, 10) + 'T00:00:00Z');
+  return Number.isNaN(t) ? esc(d || '—') : new Date(t).toLocaleDateString([], { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' });
+};
+const daysLeft = (d) => Math.round((Date.parse(String(d).slice(0, 10)) - Date.parse(today())) / 86400000);
+const initials = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?';
+
+async function loadNotifications() {
+  const seq = ++notif.seq, userId = state.user?.id;
+  notif.loading = true;
+  if (notif.error) { notif.error = false; renderPanel(); } // retry: show Loading… instead of the old error
+  try {
+    const data = await api('/api/notifications');
+    if (seq !== notif.seq) return;
+    Object.assign(notif, { data, userId, error: false });
+  } catch {
+    if (seq !== notif.seq) return;
+    Object.assign(notif, { data: null, error: true }); // never show a stale or invented count
+  } finally {
+    if (seq === notif.seq) notif.loading = false;
+  }
+  if (state.user) { updateBells(); renderPanel(); }
+}
+
+function updateBells() {
+  const d = notifData(), n = d?.count || 0;
+  const label = !d ? 'Notifications' : n ? `Notifications, ${n} item${n === 1 ? '' : 's'}` : 'Notifications, none';
+  $$('.bell-btn').forEach(b => b.setAttribute('aria-label', label));
+  $$('.bell-count').forEach(c => { c.textContent = n > 9 ? '9+' : String(n); c.hidden = !n; });
+}
+
+function notifItem(it) {
+  const team = it.type === 'team_overdue';
+  let badge;
+  if (team || it.type === 'overdue') badge = '<span class="badge bad">Overdue</span>';
+  else {
+    const d = Math.max(0, daysLeft(it.due_date));
+    badge = `<span class="badge warn">${d === 0 ? 'Due today' : `Due in ${d} day${d === 1 ? '' : 's'}`}</span>`;
+  }
+  const icon = team ? esc(initials(it.user_name)) : it.type === 'overdue' ? '!' : CLOCK_SVG;
+  const iconCls = team ? 'icon' : it.type === 'overdue' ? 'icon notif-bad' : 'icon notif-warn';
+  const title = team ? `${esc(it.user_name)}: overdue` : esc(it.course_title);
+  const sub = team ? `${esc(it.course_title)} · Due ${fmtDueDate(it.due_date)}` : `Due ${fmtDueDate(it.due_date)}`;
+  const href = team ? `#/people/${encodeURIComponent(it.user_id)}` : `#/course/${encodeURIComponent(it.course_id)}`;
+  return `<a class="item" href="${href}"><span class="${iconCls}" aria-hidden="true">${icon}</span>
+    <div class="notif-body"><div class="notif-line"><span class="title">${title}</span>${badge}</div><div class="small muted">${sub}</div></div></a>`;
+}
+
+function panelBody() {
+  if (notif.error) return `<div class="alert bad notif-error" role="alert">Couldn't load notifications.
+    <div style="margin-top:.5rem"><button type="button" class="btn sm" data-notif-retry>Try again</button></div></div>`;
+  const d = notifData();
+  if (!d) return '<p class="muted" style="padding:1rem;margin:0">Loading…</p>';
+  const items = d.items || [];
+  if (!items.length) return `<div class="notif-empty"><div><strong>You're all caught up</strong></div><div class="small muted">Nothing is due in the next 3 days.</div></div>`;
+  const own = items.filter(i => i.type !== 'team_overdue'), team = items.filter(i => i.type === 'team_overdue');
+  const both = own.length && team.length;
+  return (own.length ? (both ? '<div class="section">Your courses</div>' : '') + own.map(notifItem).join('') : '')
+    + (team.length ? (both ? '<div class="section">Your team</div>' : '') + team.map(notifItem).join('') : '');
+}
+
+function renderPanel() {
+  const p = $('#notifPanel'); if (!p) return;
+  const n = notif.error ? 0 : (notifData()?.count || 0);
+  p.innerHTML = `<h2 id="notifTitle">Notifications${n ? ` (${n})` : ''}</h2>${panelBody()}`;
+  const retry = $('[data-notif-retry]', p);
+  if (retry) retry.onclick = (ev) => { ev.stopPropagation(); loadNotifications(); };
+  $$('a.item', p).forEach(a => a.addEventListener('click', () => closePanel(false)));
+}
+
+function positionPanel(p, btn) {
+  if (matchMedia('(max-width: 860px)').matches) { p.style.top = p.style.left = ''; return; }
+  const r = btn.getBoundingClientRect(), w = p.offsetWidth || 360, h = p.offsetHeight;
+  const left = Math.max(8, Math.min(r.left, innerWidth - w - 8));
+  const top = Math.max(8, Math.min(r.bottom + 8, innerHeight - h - 8));
+  p.style.left = left + 'px'; p.style.top = top + 'px';
+}
+
+function openPanel(btn) {
+  closePanel(false);
+  $('#sidebar')?.classList.remove('open');
+  const p = document.createElement('div');
+  p.className = 'card notif-panel'; p.id = 'notifPanel';
+  p.setAttribute('role', 'region'); p.setAttribute('aria-labelledby', 'notifTitle');
+  btn.after(p); btn.setAttribute('aria-expanded', 'true');
+  renderPanel(); positionPanel(p, btn);
+  if (notif.error && !notif.loading) loadNotifications(); // refetch on open only when the last fetch failed
+}
+
+function closePanel(returnFocus) {
+  const p = $('#notifPanel'); if (!p) return;
+  const btn = p.previousElementSibling;
+  p.remove();
+  $$('.bell-btn').forEach(b => b.setAttribute('aria-expanded', 'false'));
+  if (returnFocus && btn) btn.focus();
+}
+
+function bindBell() {
+  $$('.bell-btn').forEach(btn => btn.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    if (btn.getAttribute('aria-expanded') === 'true') closePanel(false); else openPanel(btn);
+  }));
+  updateBells();
+  const onDocClick = (ev) => { if ($('#notifPanel') && !ev.target.closest('.bell')) closePanel(false); };
+  const onKey = (ev) => { if (ev.key === 'Escape' && $('#notifPanel')) { ev.preventDefault(); closePanel(true); } };
+  const onResize = () => { const p = $('#notifPanel'); if (p) positionPanel(p, p.previousElementSibling); };
+  document.addEventListener('click', onDocClick);
+  document.addEventListener('keydown', onKey);
+  window.addEventListener('resize', onResize);
+  state.cleanup.push(() => {
+    closePanel(false);
+    document.removeEventListener('click', onDocClick);
+    document.removeEventListener('keydown', onKey);
+    window.removeEventListener('resize', onResize);
+  });
+}
+
+async function logout(callApi) {
+  if (callApi) await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
+  state.token = null; state.user = null; localStorage.removeItem('lms_token');
+  renderLogin();
+}
+
+// ---------------------------------------------------------------- auth
+function renderLogin(mode = 'login') {
+  const reg = mode === 'register';
+  $('#root').innerHTML = `
+  <div class="auth"><div class="card">
+    <div class="brand"><span class="logo">LH</span> Learning Hub</div>
+    <h1>${reg ? 'Create account' : 'Sign in'}</h1>
+    <p class="muted">${reg ? 'Join as a learner.' : 'Track your courses, assessments and appraisals.'}</p>
+    <div id="err" role="alert" aria-live="assertive"></div>
+    <form id="authForm">
+      ${reg ? '<div class="field"><label for="authName">Full name</label><input id="authName" name="name" required autocomplete="name"></div>' : ''}
+      <div class="field"><label for="authEmail">Email</label><input id="authEmail" name="email" type="email" required autocomplete="username" ${reg ? '' : 'autofocus'}></div>
+      <div class="field"><label for="authPw">Password</label><input id="authPw" name="password" type="password" required autocomplete="${reg ? 'new-password' : 'current-password'}"></div>
+      <button class="btn primary" id="authBtn" style="width:100%;justify-content:center">${reg ? 'Create account' : 'Sign in'}</button>
+    </form>
+    ${reg ? '' : '<p class="small muted" id="forgotHint">Forgot your password? Ask your administrator for a reset link.</p>'}
+    <p class="small"><a href="#" id="switch">${reg ? 'Have an account? Sign in' : 'New here? Create an account'}</a></p>
+    ${reg ? '' : `<div class="demo-accounts small muted">Demo accounts:<br>
+      ${[['admin', 'admin123'], ['instructor', 'instructor123'], ['manager', 'manager123'], ['learner', 'learner123']]
+        .map(([r, p]) => `<button class="btn sm" data-e="${r}@lms.local" data-p="${p}">${r}</button>`).join('')}</div>`}
+  </div></div>`;
+  $('#switch').onclick = (e) => { e.preventDefault(); renderLogin(reg ? 'login' : 'register'); };
+  $$('.demo-accounts button').forEach(b => b.onclick = () => { $('[name=email]').value = b.dataset.e; $('[name=password]').value = b.dataset.p; });
+  $('#authForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const body = Object.fromEntries(new FormData(e.target));
+    const btn = $('#authBtn'), label = btn.textContent, pw = $('[name=password]');
+    btn.disabled = true; btn.textContent = reg ? 'Creating account…' : 'Signing in…';
+    $('#err').innerHTML = '';
+    try {
+      const r = await api(reg ? '/api/auth/register' : '/api/auth/login', { method: 'POST', body });
+      state.token = r.token; state.user = r.user; localStorage.setItem('lms_token', r.token);
+      if (!location.hash || location.hash === '#/login' || location.hash.startsWith('#/reset/')) location.hash = '/dashboard'; else router();
+    } catch (err) {
+      btn.disabled = false; btn.textContent = label;
+      if (reg) { $('#err').innerHTML = `<div class="alert bad">${esc(err.message)}</div>`; return; }
+      if (err.status === 423) {
+        const until = Date.parse(err.data?.locked_until ?? '');
+        const n = Number.isFinite(until) ? Math.max(1, Math.ceil((until - Date.now()) / 60000)) : null;
+        $('#err').innerHTML = `<div class="alert warn">${esc(err.message)}${n ? `<div class="small">You can try again in about ${n} ${n === 1 ? 'minute' : 'minutes'}.</div>` : ''}</div>`;
+        pw.value = '';
+      } else if (err.status === 401) {
+        $('#err').innerHTML = `<div class="alert bad">${esc(err.message || 'Invalid email or password')}</div>`;
+        pw.value = ''; pw.focus();
+      } else if (err.status && err.status < 500) {
+        $('#err').innerHTML = `<div class="alert bad">${esc(err.message)}</div>`;
+      } else {
+        $('#err').innerHTML = '<div class="alert bad">Couldn\'t sign you in. Check your connection and try again.</div>';
+      }
+    }
+  };
+}
+
+// ---------------------------------------------------------------- dashboard
+on('/dashboard', async (view) => {
+  const d = await api('/api/dashboard');
+  const s = d.summary;
+  const cont = d.courses.filter(c => !c.completed_at);
+  view.innerHTML = `
+    <h1>Welcome back, ${esc(state.user.name.split(' ')[0])}</h1>
+    <p class="muted">Here is where your learning stands.</p>
+    <div class="stats">
+      <div class="card stat"><div class="value">${s.enrolled}</div><div class="label">Courses enrolled</div></div>
+      <div class="card stat"><div class="value">${s.completed}</div><div class="label">Completed</div></div>
+      <div class="card stat"><div class="value">${s.avg_quiz_score ?? '—'}${s.avg_quiz_score != null ? '%' : ''}</div><div class="label">Avg. assessment score</div></div>
+      <div class="card stat"><div class="value">${s.watch_minutes}</div><div class="label">Minutes watched</div></div>
+      ${s.overdue ? `<div class="card stat"><div class="value" style="color:var(--bad)">${s.overdue}</div><div class="label">Overdue</div></div>` : ''}
+    </div>
+    <h2>Continue learning</h2>
+    ${cont.length ? `<div class="grid">${cont.map(courseCard).join('')}</div>` : '<p class="muted">Nothing in progress. <a href="#/catalog">Browse the catalog</a>.</p>'}
+    ${d.stats ? `
+      <h2>Organisation overview</h2>
+      <div class="stats">
+        <div class="card stat"><div class="value">${d.stats.learners}</div><div class="label">Learners</div></div>
+        <div class="card stat"><div class="value">${d.stats.courses}</div><div class="label">Published courses</div></div>
+        <div class="card stat"><div class="value">${d.stats.enrollments}</div><div class="label">Enrollments</div></div>
+        <div class="card stat"><div class="value">${d.stats.certificates}</div><div class="label">Certificates issued</div></div>
+      </div>` : ''}
+    ${d.team ? `
+      <h2>${state.user.role === 'manager' ? 'My team' : 'Learners'}</h2>
+      <div class="card table-wrap"><table>
+        <thead><tr><th>Name</th><th>Enrolled</th><th>Completed</th><th style="width:30%">Avg. progress</th><th>Overdue</th></tr></thead>
+        <tbody>${d.team.map(t => `<tr>
+          <td><a href="#/people/${t.id}">${esc(t.name)}</a><div class="muted small">${esc(t.job_title || '')}</div></td>
+          <td>${t.enrolled}</td><td>${t.completed || 0}</td>
+          <td><div class="row"><div style="flex:1">${progressBar(t.avg_progress || 0)}</div><span class="small">${t.avg_progress || 0}%</span></div></td>
+          <td>${t.overdue ? `<span class="badge bad">${t.overdue}</span>` : '0'}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No learners yet.</td></tr>'}
+        </tbody></table></div>` : ''}`;
+});
+
+function courseCard(c) {
+  return `<a class="card" href="#/course/${c.id}" style="color:inherit;text-decoration:none">
+    ${thumb(c)}
+    <div class="row" style="margin-bottom:.3rem">${c.category ? `<span class="badge">${esc(c.category)}</span>` : ''}${c.enrolled !== false && c.progress != null ? statusBadge(c) : ''}
+      ${c.published === 0 ? '<span class="badge warn">Draft</span>' : ''}</div>
+    <h3>${esc(c.title)}</h3>
+    ${c.description ? `<p class="muted small" style="margin:.2rem 0 .7rem">${esc(c.description).slice(0, 120)}</p>` : ''}
+    ${c.progress != null && c.enrolled !== false ? `${progressBar(c.progress)}<div class="row small muted" style="margin-top:.35rem"><span>${c.progress}% complete</span><span class="spacer"></span>${c.due_date ? `<span>Due ${fmtDueDate(c.due_date)}</span>` : ''}</div>` : ''}
+  </a>`;
+}
+
+// ---------------------------------------------------------------- catalog & my learning
+on('/catalog', async (view) => {
+  const courses = (await api('/api/courses')).filter(c => c.published);
+  const cats = [...new Set(courses.map(c => c.category).filter(Boolean))];
+  view.innerHTML = `<h1>Course catalog</h1><p class="muted">${courses.length} courses available</p>
+    <div class="row" style="margin:1rem 0"><input id="q" placeholder="Search courses…" style="max-width:320px">
+      <select id="cat" style="max-width:200px"><option value="">All categories</option>${cats.map(c => `<option>${esc(c)}</option>`).join('')}</select></div>
+    <div class="grid" id="list"></div>`;
+  const draw = () => {
+    const q = $('#q').value.toLowerCase(), cat = $('#cat').value;
+    const list = courses.filter(c => (!cat || c.category === cat) && (c.title + ' ' + c.description).toLowerCase().includes(q));
+    $('#list').innerHTML = list.map(c => courseCard({ ...c, progress: c.enrolled ? c.progress : null })).join('') || '<p class="muted">No matches.</p>';
+  };
+  $('#q').oninput = draw; $('#cat').onchange = draw; draw();
+});
+
+on('/my-learning', async (view) => {
+  const courses = (await api('/api/courses')).filter(c => c.enrolled);
+  const groups = [['In progress', courses.filter(c => !c.completed_at && c.progress > 0)],
+    ['Not started', courses.filter(c => !c.completed_at && !c.progress)], ['Completed', courses.filter(c => c.completed_at)]];
+  view.innerHTML = `<h1>My learning</h1>` + groups.map(([t, list]) =>
+    `<h2>${t} <span class="muted small">(${list.length})</span></h2>${list.length ? `<div class="grid">${list.map(courseCard).join('')}</div>` : '<p class="muted small">None.</p>'}`).join('');
+});
+
+// ---------------------------------------------------------------- course page
+const itemIcon = (it) => it.completed ? '<span class="icon done">✓</span>'
+  : it.locked ? '<span class="icon">🔒</span>' : `<span class="icon">${it.kind === 'quiz' ? '?' : it.type === 'video' ? '▶' : '≡'}</span>`;
+const itemHref = (it) => `#/${it.kind}/${it.id}`;
+function itemMeta(it) {
+  if (it.kind === 'quiz') return `${it.question_count} questions · pass ${it.pass_mark}%${it.best_score != null ? ` · best ${it.best_score}%` : ''}`;
+  if (it.type === 'video') {
+    const pct = it.watched_duration ? Math.min(100, Math.round(it.watched_seconds / it.watched_duration * 100)) : 0;
+    return `Video${it.duration_sec ? ' · ' + fmtTime(it.duration_sec) : ''}${pct && !it.completed ? ` · ${pct}% watched` : ''}`;
+  }
+  return it.type === 'pdf' ? 'Document' : 'Reading';
+}
+
+on('/course/:id', async (view, id) => {
+  const c = await api(`/api/courses/${id}`);
+  const enrolled = !!c.enrollment || isStaff();
+  const pct = c.enrollment?.progress ?? 0;
+  const items = c.modules.flatMap(m => [...m.lessons, ...m.quizzes]);
+  const nextItem = items.find(i => !i.completed && !i.locked);
+  view.innerHTML = `
+    <p class="small"><a href="#/catalog">← Catalog</a></p>
+    <div class="row" style="align-items:flex-start">
+      <div style="flex:1;min-width:260px">
+        <div class="row">${c.category ? `<span class="badge">${esc(c.category)}</span>` : ''}<span class="badge">${esc(c.level)}</span>
+          ${c.sequential ? '<span class="badge">Sequential</span>' : ''}${c.published ? '' : '<span class="badge warn">Draft</span>'}</div>
+        <h1 style="margin-top:.5rem">${esc(c.title)}</h1>
+        <p class="muted">${esc(c.description)}</p>
+      </div>
+      <div class="card" style="width:300px;max-width:100%">
+        ${c.enrollment ? `
+          <div class="row"><strong>${pct}% complete</strong><span class="spacer"></span>${statusBadge(c.enrollment)}</div>
+          <div style="margin:.5rem 0">${progressBar(pct)}</div>
+          <div class="small muted">${c.completed_items} of ${c.total_items} items · enrolled ${fmtDate(c.enrollment.enrolled_at)}
+          ${c.enrollment.due_date ? `<br>Due ${fmtDueDate(c.enrollment.due_date)}` : ''}</div>
+          <div style="margin-top:.8rem" class="row">
+            ${nextItem ? `<a class="btn primary" href="${itemHref(nextItem)}">${pct ? 'Continue' : 'Start course'}</a>` : ''}
+            ${c.certificate ? `<a class="btn" href="#/certificate/${c.certificate.code}">View certificate</a>` : ''}
+          </div>`
+        : `<p class="muted small">${c.total_items} learning items</p>
+           <button class="btn primary" id="enrollBtn">Enroll now</button>`}
+        ${isStaff() ? `<div class="row" style="margin-top:.6rem"><a class="btn sm" href="#/admin/course/${c.id}">Edit course</a><a class="btn sm" href="#/reports/${c.id}">Report</a></div>` : ''}
+      </div>
+    </div>
+    <h2>Course content</h2>
+    ${c.modules.map((m, i) => {
+      const its = [...m.lessons, ...m.quizzes]; const done = its.filter(x => x.completed).length;
+      return `<div class="module"><div class="module-head"><span>Module ${i + 1}: ${esc(m.title)}</span><span class="spacer"></span><span class="small muted">${done}/${its.length}</span></div>
+        ${its.map(it => {
+          const inner = `${itemIcon(it)}<div style="flex:1"><div>${esc(it.title)}</div><div class="small muted">${itemMeta(it)}</div></div>
+            ${it.kind === 'quiz' ? (it.passed ? '<span class="badge ok">Passed</span>' : it.attempts_used ? '<span class="badge warn">Not passed</span>' : '<span class="badge">Assessment</span>') : ''}`;
+          return enrolled && !it.locked ? `<a class="item" href="${itemHref(it)}">${inner}</a>` : `<div class="item ${it.locked ? 'locked' : ''}">${inner}</div>`;
+        }).join('') || '<div class="item muted small">No items yet.</div>'}</div>`;
+    }).join('') || '<p class="muted">This course has no content yet.</p>'}`;
+  const btn = $('#enrollBtn');
+  if (btn) btn.onclick = async () => { await api(`/api/courses/${id}/enroll`, { method: 'POST' }); toast('Enrolled!'); router(); };
+});
+
+// ---------------------------------------------------------------- lesson player (with progress tracking)
+on('/lesson/:id', async (view, id) => {
+  const [l] = await Promise.all([api(`/api/lessons/${id}`)]);
+  const course = await api(`/api/courses/${l.course.id}`);
+  const items = course.modules.flatMap(m => [...m.lessons, ...m.quizzes]);
+  const isVideo = l.type === 'video' && l.video_url;
+  view.innerHTML = `
+    <p class="small"><a href="#/course/${course.id}">← ${esc(course.title)}</a></p>
+    <div class="player-layout">
+      <div class="stack">
+        <h1>${esc(l.title)}</h1>
+        ${isVideo ? `<video id="vid" controls playsinline preload="metadata" src="${esc(l.video_url)}"></video>
+          <div class="card small">
+            <div class="row"><strong id="watchLabel">Watched 0%</strong><span class="spacer"></span><span id="watchStatus" class="badge ${l.completed ? 'ok' : ''}">${l.completed ? 'Completed' : `Watch ${Math.round(l.required_ratio * 100)}% to complete`}</span></div>
+            <div style="margin-top:.4rem" id="watchBar">${progressBar(0)}</div>
+            <div class="muted" style="margin-top:.3rem">Progress is saved automatically — you can leave and resume where you stopped. Skipping ahead doesn't count as watching.</div>
+          </div>` : ''}
+        ${l.type === 'pdf' && l.attachment_url ? `<iframe src="${esc(l.attachment_url)}" style="width:100%;height:70vh;border:1px solid var(--border);border-radius:12px"></iframe>` : ''}
+        ${l.attachment_url && l.type !== 'pdf' ? `<p><a class="btn sm" href="${esc(l.attachment_url)}" target="_blank" rel="noopener">⬇ Download attachment</a></p>` : ''}
+        ${l.content ? `<div class="card lesson-content">${md(l.content)}</div>` : ''}
+        <div class="row no-print">
+          ${l.prev && !l.prev.locked ? `<a class="btn" href="#/${l.prev.kind}/${l.prev.id}">← Previous</a>` : ''}
+          <span class="spacer"></span>
+          ${!isVideo && !l.completed ? '<button class="btn primary" id="doneBtn">Mark as complete</button>' : ''}
+          ${l.next ? `<a class="btn ${l.completed ? 'primary' : ''}" id="nextBtn" href="#/${l.next.kind}/${l.next.id}" ${!l.completed && course.sequential ? 'style="display:none"' : ''}>Next: ${esc(l.next.title)} →</a>` : ''}
+        </div>
+      </div>
+      <aside class="card outline-mini" style="padding:0;overflow:hidden">
+        <div style="padding:.8rem 1rem"><strong>${esc(course.title)}</strong>
+          <div style="margin-top:.4rem" id="courseBar">${progressBar(course.enrollment?.progress || 0)}</div>
+          <div class="small muted" id="coursePct">${course.enrollment?.progress || 0}% complete</div></div>
+        ${items.map(it => `<${it.locked ? 'div' : 'a'} class="item ${it.locked ? 'locked' : ''} ${it.kind === 'lesson' && it.id === l.id ? 'current' : ''}" ${it.locked ? '' : `href="${itemHref(it)}"`}>
+          ${itemIcon(it)}<span>${esc(it.title)}</span></${it.locked ? 'div' : 'a'}>`).join('')}
+      </aside>
+    </div>`;
+
+  const onCourseProgress = (cp) => {
+    if (!cp) return;
+    $('#courseBar').innerHTML = progressBar(cp.progress); $('#coursePct').textContent = `${cp.progress}% complete`;
+    if (cp.progress === 100) toast('🎉 Course complete — your certificate is ready!');
+  };
+  const revealNext = () => { const n = $('#nextBtn'); if (n) { n.style.display = ''; n.classList.add('primary'); } };
+
+  const doneBtn = $('#doneBtn');
+  if (doneBtn) doneBtn.onclick = async () => {
+    const r = await api(`/api/lessons/${l.id}/complete`, { method: 'POST' });
+    doneBtn.remove(); toast('Lesson completed'); onCourseProgress(r.course_progress); revealNext();
+  };
+
+  if (!isVideo) return;
+  // ---- Video tracking: accumulate real playback time; heartbeat every 10s, on pause, end and page leave.
+  const v = $('#vid');
+  let lastT = null, pending = 0, completed = !!l.completed, watched = l.watched_seconds || 0;
+  const updateUi = (dur) => {
+    const pct = dur ? Math.min(100, Math.round(watched / dur * 100)) : 0;
+    $('#watchLabel').textContent = `Watched ${pct}%`; $('#watchBar').innerHTML = progressBar(pct);
+  };
+  v.addEventListener('loadedmetadata', () => {
+    if (l.last_position && l.last_position < v.duration - 3) { v.currentTime = l.last_position; toast(`Resuming at ${fmtTime(l.last_position)}`); }
+    updateUi(v.duration);
+  }, { once: true });
+  v.addEventListener('timeupdate', () => {
+    const t = v.currentTime;
+    if (lastT != null && !v.seeking && !v.paused) {
+      const d = t - lastT;
+      if (d > 0 && d < 1.5 * Math.max(1, v.playbackRate)) { pending += d; watched = Math.min(v.duration || Infinity, watched + d); updateUi(v.duration); }
+    }
+    lastT = t;
+  });
+  v.addEventListener('seeking', () => { lastT = null; });
+  const beat = async (useBeacon = false) => {
+    if (!v.duration) return;
+    const body = { position: v.currentTime, duration: v.duration, watched_delta: pending };
+    pending = 0;
+    if (useBeacon) {
+      fetch(`/api/lessons/${l.id}/progress`, { method: 'POST', keepalive: true,
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${state.token}` }, body: JSON.stringify(body) }).catch(() => {});
+      return;
+    }
+    try {
+      const r = await api(`/api/lessons/${l.id}/progress`, { method: 'POST', body });
+      watched = r.watched_seconds; updateUi(r.duration);
+      if (r.just_completed && !completed) {
+        completed = true; $('#watchStatus').textContent = 'Completed'; $('#watchStatus').className = 'badge ok';
+        toast('Lesson completed ✓'); revealNext(); onCourseProgress(r.course_progress);
+      }
+    } catch (e) { pending += body.watched_delta; }
+  };
+  const timer = setInterval(() => { if (!v.paused) beat(); }, 10000);
+  v.addEventListener('pause', () => beat());
+  v.addEventListener('ended', () => beat());
+  const leave = () => beat(true);
+  window.addEventListener('pagehide', leave);
+  state.cleanup.push(() => { clearInterval(timer); window.removeEventListener('pagehide', leave); if (!v.paused || pending) beat(true); v.pause(); });
+});
+
+// ---------------------------------------------------------------- quiz / assessment
+on('/quiz/:id', async (view, id) => {
+  const q = await api(`/api/quizzes/${id}`);
+  const left = q.max_attempts ? q.max_attempts - q.attempts_used : '∞';
+  view.innerHTML = `
+    <p class="small"><a href="#/course/${q.course.id}">← ${esc(q.course.title)}</a></p>
+    <h1>${esc(q.title)}</h1>
+    ${q.description ? `<p class="muted">${esc(q.description)}</p>` : ''}
+    <div class="stats" style="margin:1rem 0">
+      <div class="card stat"><div class="value">${q.question_count}</div><div class="label">Questions</div></div>
+      <div class="card stat"><div class="value">${q.pass_mark}%</div><div class="label">Pass mark</div></div>
+      <div class="card stat"><div class="value">${q.time_limit_min ? q.time_limit_min + 'm' : '—'}</div><div class="label">Time limit</div></div>
+      <div class="card stat"><div class="value">${left}</div><div class="label">Attempts left</div></div>
+      <div class="card stat"><div class="value">${q.best_score ?? '—'}${q.best_score != null ? '%' : ''}</div><div class="label">Best score</div></div>
+    </div>
+    ${q.passed ? '<div class="alert ok">✓ You passed this assessment.</div>' : ''}
+    ${!q.passed && (left === '∞' || left > 0) && q.question_count ? '<button class="btn primary" id="startBtn">Start assessment</button>' : ''}
+    ${!q.passed && left !== '∞' && left <= 0 ? '<div class="alert bad">No attempts left. Contact your instructor to reset attempts.</div>' : ''}
+    ${q.attempts.length ? `<h2>Your attempts</h2><div class="card table-wrap"><table><thead><tr><th>#</th><th>Date</th><th>Score</th><th>Result</th></tr></thead>
+      <tbody>${q.attempts.filter(a => a.submitted_at).map((a, i, arr) => `<tr><td>${arr.length - i}</td><td>${fmtDate(a.submitted_at)}</td><td>${a.score}%</td>
+      <td>${a.passed ? '<span class="badge ok">Passed</span>' : '<span class="badge bad">Failed</span>'}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${isStaff() ? `<p><a class="btn sm" href="#/admin/quiz/${q.id}">Edit questions</a></p>` : ''}`;
+  const sb = $('#startBtn'); if (sb) sb.onclick = () => takeQuiz(view, q);
+});
+
+async function takeQuiz(view, quiz) {
+  const a = await api(`/api/quizzes/${quiz.id}/start`, { method: 'POST' });
+  view.innerHTML = `
+    <div class="row"><h1 style="flex:1">${esc(quiz.title)}</h1>${a.deadline ? '<span class="badge warn timer" id="timer"></span>' : ''}</div>
+    <form id="quizForm">
+      ${a.questions.map((qq, i) => `<div class="card question">
+        <h3>${i + 1}. ${esc(qq.text)} <span class="muted small">(${qq.points} pt${qq.points > 1 ? 's' : ''}${qq.type === 'multiple' ? ', select all that apply' : ''})</span></h3>
+        ${qq.options.map((o, oi) => `<label class="option"><input type="${qq.type === 'multiple' ? 'checkbox' : 'radio'}" name="q${qq.id}" value="${oi}"> ${esc(o)}</label>`).join('')}
+      </div>`).join('')}
+      <button class="btn primary">Submit answers</button>
+    </form>`;
+  let submitted = false;
+  const submit = async () => {
+    if (submitted) return; submitted = true;
+    const answers = {};
+    for (const qq of a.questions) answers[qq.id] = $$(`[name=q${qq.id}]:checked`).map(i => Number(i.value));
+    const r = await api(`/api/attempts/${a.attempt_id}/submit`, { method: 'POST', body: { answers } });
+    showResult(view, quiz, r);
+  };
+  $('#quizForm').onsubmit = (e) => {
+    e.preventDefault();
+    const unanswered = a.questions.filter(qq => !$$(`[name=q${qq.id}]:checked`).length).length;
+    if (unanswered && !confirm(`${unanswered} question(s) unanswered. Submit anyway?`)) return;
+    submit().catch(err => { submitted = false; toast(err.message); });
+  };
+  if (a.deadline) {
+    const end = new Date(a.deadline).getTime();
+    const tick = () => {
+      const s = Math.max(0, (end - Date.now()) / 1000);
+      const el = $('#timer'); if (el) el.textContent = `⏱ ${fmtTime(s)}`;
+      if (s <= 0) { clearInterval(t); toast('Time is up — submitting'); submit().catch(e => toast(e.message)); }
+    };
+    const t = setInterval(tick, 1000); tick(); state.cleanup.push(() => clearInterval(t));
+  }
+}
+
+function showResult(view, quiz, r) {
+  view.innerHTML = `
+    <h1>${esc(quiz.title)} — result</h1>
+    <div class="alert ${r.passed ? 'ok' : 'bad'}" style="font-size:1.1rem">
+      ${r.passed ? '🎉 Passed!' : 'Not passed this time.'} You scored <strong>${r.score}%</strong> (${r.points}/${r.max_points} points). Pass mark: ${r.pass_mark}%.
+      ${r.late ? '<br>Submitted after the time limit — answers were not counted.' : ''}
+      ${!r.passed && r.attempts_left != null ? `<br>${r.attempts_left} attempt(s) left.` : ''}
+    </div>
+    ${r.course_progress ? `<div class="card" style="margin-bottom:1rem"><strong>Course progress: ${r.course_progress.progress}%</strong><div style="margin-top:.4rem">${progressBar(r.course_progress.progress)}</div></div>` : ''}
+    <h2>Review</h2>
+    ${r.review.map((q, i) => `<div class="card question"><h3>${q.ok ? '✅' : '❌'} ${i + 1}. ${esc(q.text)}</h3>
+      ${q.options.map((o, oi) => {
+        const isC = q.correct.includes(oi), isG = q.given.includes(oi);
+        return `<div class="option ${r.passed && isC ? 'correct' : ''} ${isG && !isC ? 'wrong' : ''} ${isG && isC ? 'correct' : ''}">${isG ? '●' : '○'} ${esc(o)}</div>`;
+      }).join('')}
+      ${r.passed && q.explanation ? `<p class="small muted">${esc(q.explanation)}</p>` : ''}</div>`).join('')}
+    ${!r.passed ? '<p class="small muted">Correct answers are revealed once you pass.</p>' : ''}
+    <div class="row"><a class="btn" href="#/quiz/${quiz.id}">Back to assessment</a><a class="btn primary" href="#/course/${quiz.course.id}">Back to course</a></div>`;
+}
+
+// ---------------------------------------------------------------- certificates
+on('/certificates', async (view) => {
+  const list = await api('/api/certificates');
+  view.innerHTML = `<h1>Certificates</h1>
+    ${list.length ? `<div class="grid">${list.map(c => `<a class="card" href="#/certificate/${c.code}" style="color:inherit">
+      <div style="font-size:2rem">🏅</div><h3>${esc(c.course_title)}</h3><div class="muted small">Issued ${fmtDate(c.issued_at)} · ${c.code}</div></a>`).join('')}</div>`
+    : '<p class="muted">Complete a course to earn a certificate.</p>'}`;
+});
+on('/certificate/:code', async (view, code) => {
+  const c = await api(`/api/certificates/verify/${code}`);
+  view.innerHTML = `<div class="row no-print" style="margin-bottom:1rem"><a href="#/certificates">← Certificates</a><span class="spacer"></span><button class="btn" onclick="print()">Print / Save PDF</button></div>
+    <div class="certificate">
+      <div style="letter-spacing:.3em;font-size:.8rem">LEARNING HUB</div>
+      <h1>Certificate of Completion</h1>
+      <p>This certifies that</p><div class="name">${esc(c.name)}</div>
+      <p>has successfully completed the course</p><h2 style="font-size:1.5rem">${esc(c.course_title)}</h2>
+      <p>on ${fmtDate(c.issued_at)}</p>
+      <p style="font-size:.8rem;margin-top:2rem">Verification code: <strong>${esc(c.code)}</strong> · verify at ${esc(location.origin)}/#/certificate/${esc(c.code)}</p>
+    </div>`;
+}, { public: true });
+
+// ---------------------------------------------------------------- appraisals
+const STATUS_LABEL = { self_review: ['Self review', 'warn'], manager_review: ['Manager review', 'info'], completed: ['Completed', 'ok'], acknowledged: ['Acknowledged', 'ok'] };
+const statusPill = (s) => `<span class="badge ${STATUS_LABEL[s][1]}">${STATUS_LABEL[s][0]}</span>`;
+
+on('/appraisals', async (view) => {
+  const list = await api('/api/appraisals');
+  const canCreate = ['admin', 'manager'].includes(state.user.role);
+  view.innerHTML = `<div class="row"><h1 style="flex:1">Performance appraisals</h1>${canCreate ? '<button class="btn primary" id="newBtn">New appraisal</button>' : ''}</div>
+    <p class="muted">Competency-based reviews: self-assessment → manager review → acknowledgement. Each review includes the employee's learning record.</p>
+    <div id="newForm"></div>
+    <div class="card table-wrap"><table><thead><tr><th>Employee</th><th>Period</th><th>Reviewer</th><th>Status</th><th>Overall</th><th>Updated</th></tr></thead>
+    <tbody>${list.map(a => `<tr><td><a href="#/appraisal/${a.id}">${esc(a.employee_name)}</a>${a.employee_id === state.user.id ? ' <span class="badge">You</span>' : ''}</td>
+      <td>${esc(a.period)}</td><td>${esc(a.reviewer_name || '—')}</td><td>${statusPill(a.status)}</td>
+      <td>${a.overall_rating != null && (a.reviewer_id === state.user.id || state.user.role === 'admin' || ['completed', 'acknowledged'].includes(a.status)) ? a.overall_rating + ' / 5' : '—'}</td><td>${fmtDate(a.updated_at)}</td></tr>`).join('')
+      || '<tr><td colspan="6" class="muted">No appraisals yet.</td></tr>'}</tbody></table></div>`;
+  const nb = $('#newBtn');
+  if (nb) nb.onclick = async () => {
+    const users = (await api('/api/users')).filter(u => u.id !== state.user.id && u.active);
+    $('#newForm').innerHTML = `<form class="card" id="apForm" style="margin-bottom:1rem"><div class="form-grid">
+      <div class="field"><label>Employee</label><select name="employee_id" required>${users.map(u => `<option value="${u.id}">${esc(u.name)} — ${esc(u.job_title || u.role)}</option>`).join('')}</select></div>
+      <div class="field"><label>Review period</label><input name="period" required value="${new Date().getFullYear()} ${new Date().getMonth() < 6 ? 'H1' : 'H2'}"></div>
+    </div><button class="btn primary">Create</button></form>`;
+    $('#apForm').onsubmit = async (e) => {
+      e.preventDefault();
+      const a = await api('/api/appraisals', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) });
+      go(`/appraisal/${a.id}`);
+    };
+  };
+});
+
+on('/appraisal/:id', async (view, id) => {
+  const [a, comps] = await Promise.all([api(`/api/appraisals/${id}`), api('/api/competencies')]);
+  const me = state.user, isEmp = a.employee_id === me.id, isRev = a.reviewer_id === me.id || me.role === 'admin';
+  const selfEdit = isEmp && a.status === 'self_review';
+  const mgrEdit = isRev && !isEmp && ['self_review', 'manager_review'].includes(a.status);
+  const self = { ...(a.self_ratings || {}) }, mgr = { ...(a.manager_ratings || {}) };
+  const L = a.learning_snapshot || a.live_learning;
+  const ratingRow = (obj, key, editable, c) => `<div class="rating" data-key="${key}" data-c="${c.id}">${[1, 2, 3, 4, 5].map(n =>
+    `<button type="button" class="${obj[c.id] == n ? 'on' : ''}" ${editable ? '' : 'disabled'} data-n="${n}">${n}</button>`).join('')}</div>`;
+  view.innerHTML = `
+    <p class="small"><a href="#/appraisals">← Appraisals</a></p>
+    <div class="row"><h1 style="flex:1">${esc(a.employee_name)} · ${esc(a.period)}</h1>${statusPill(a.status)}</div>
+    <p class="muted">${esc(a.job_title || '')} · Reviewer: ${esc(a.reviewer_name || '—')}</p>
+    <div class="card"><h3>Learning record ${a.learning_snapshot ? '<span class="badge">snapshot at completion</span>' : '<span class="badge info">live</span>'}</h3>
+      <div class="stats">
+        <div class="stat"><div class="value">${L.completed}/${L.enrolled}</div><div class="label">Courses completed</div></div>
+        <div class="stat"><div class="value">${L.avg_quiz_score ?? '—'}${L.avg_quiz_score != null ? '%' : ''}</div><div class="label">Avg. assessment score</div></div>
+        <div class="stat"><div class="value">${L.watch_minutes}</div><div class="label">Minutes of video</div></div>
+        <div class="stat"><div class="value" style="${L.overdue ? 'color:var(--bad)' : ''}">${L.overdue}</div><div class="label">Overdue courses</div></div>
+      </div>
+      <div class="small muted" style="margin-top:.5rem">${L.courses.map(c => `${esc(c.title)}: ${c.progress}%`).join(' · ')}</div>
+    </div>
+    <h2>Competency ratings <span class="muted small">(1 = needs improvement · 5 = outstanding)</span></h2>
+    <div class="card table-wrap"><table><thead><tr><th>Competency</th><th>Self</th>${a.manager_ratings !== null || mgrEdit ? '<th>Manager</th>' : ''}</tr></thead><tbody>
+      ${comps.map(c => `<tr><td><strong>${esc(c.name)}</strong><div class="muted small">${esc(c.description || '')}</div></td>
+        <td>${ratingRow(self, 'self', selfEdit, c)}</td>${a.manager_ratings !== null || mgrEdit ? `<td>${ratingRow(mgr, 'mgr', mgrEdit, c)}</td>` : ''}</tr>`).join('')}
+    </tbody></table></div>
+    <div class="form-grid" style="margin-top:1rem">
+      <div class="field"><label>Employee self-assessment</label><textarea id="selfC" ${selfEdit ? '' : 'disabled'} placeholder="Achievements, challenges, development needs…">${esc(a.self_comments || '')}</textarea></div>
+      ${a.manager_comments !== null || mgrEdit ? `<div class="field"><label>Manager feedback</label><textarea id="mgrC" ${mgrEdit ? '' : 'disabled'}>${esc(a.manager_comments || '')}</textarea></div>` : ''}
+    </div>
+    ${a.goals || mgrEdit ? `<div class="field"><label>Goals & development plan for next period</label><textarea id="goals" ${mgrEdit ? '' : 'disabled'} placeholder="e.g. Complete 'Effective Communication' by Q1">${esc(a.goals || '')}</textarea></div>` : ''}
+    ${a.overall_rating != null ? `<div class="alert"><strong>Overall rating: ${a.overall_rating} / 5</strong></div>` : ''}
+    <div class="row">
+      ${selfEdit ? '<button class="btn" id="saveSelf">Save draft</button><button class="btn primary" id="submitSelf">Submit to manager</button>' : ''}
+      ${mgrEdit ? '<button class="btn" id="saveMgr">Save draft</button><button class="btn primary" id="completeMgr">Complete review</button>' : ''}
+      ${isEmp && a.status === 'completed' ? '<button class="btn primary" id="ack">Acknowledge review</button>' : ''}
+    </div>`;
+  $$('.rating').forEach(r => r.addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b || b.disabled) return;
+    (r.dataset.key === 'self' ? self : mgr)[r.dataset.c] = Number(b.dataset.n);
+    $$('button', r).forEach(x => x.classList.toggle('on', x === b));
+  }));
+  const save = async (body, msg) => { await api(`/api/appraisals/${id}`, { method: 'PUT', body }); toast(msg); router(); };
+  const s = (sel, fn) => { const el = $(sel); if (el) el.onclick = fn; };
+  s('#saveSelf', () => save({ self_ratings: self, self_comments: $('#selfC').value }, 'Draft saved'));
+  s('#submitSelf', () => {
+    if (Object.keys(self).length < comps.length) return toast('Rate every competency first');
+    save({ self_ratings: self, self_comments: $('#selfC').value, submit: true }, 'Submitted to your manager');
+  });
+  const mgrBody = () => ({ manager_ratings: mgr, manager_comments: $('#mgrC').value, goals: $('#goals').value });
+  s('#saveMgr', () => save(mgrBody(), 'Draft saved'));
+  s('#completeMgr', () => {
+    if (Object.keys(mgr).length < comps.length) return toast('Rate every competency first');
+    if (confirm('Complete this review? The employee will be able to see your ratings.')) save({ ...mgrBody(), complete: true }, 'Review completed');
+  });
+  s('#ack', () => save({ acknowledge: true }, 'Acknowledged'));
+});
+
+// ---------------------------------------------------------------- reports
+on('/reports', async (view) => {
+  const courses = await api('/api/courses');
+  view.innerHTML = `<h1>Progress reports</h1><p class="muted">Pick a course to see every learner's progress.</p>
+    <div class="card table-wrap"><table><thead><tr><th>Course</th><th>Status</th><th>Learners</th><th>Lessons</th></tr></thead><tbody>
+    ${courses.map(c => `<tr><td><a href="#/reports/${c.id}">${esc(c.title)}</a></td><td>${c.published ? '<span class="badge ok">Published</span>' : '<span class="badge warn">Draft</span>'}</td>
+      <td>${c.learner_count}</td><td>${c.lesson_count}</td></tr>`).join('')}</tbody></table></div>`;
+}, {});
+
+on('/reports/:id', async (view, id) => {
+  const r = await api(`/api/reports/courses/${id}`);
+  const avg = r.learners.length ? Math.round(r.learners.reduce((s, l) => s + l.progress, 0) / r.learners.length) : 0;
+  const users = canReport() ? await api('/api/users') : [];
+  const enrolledIds = new Set(r.learners.map(l => l.id));
+  const csv = () => {
+    const rows = [['Name', 'Email', 'Progress %', 'Enrolled', 'Due', 'Completed', ...r.items.map(i => i.title)],
+      ...r.learners.map(l => [l.name, l.email, l.progress, l.enrolled_at, l.due_date || '', l.completed_at || '',
+        ...l.items.map((it, i) => r.items[i].kind === 'quiz' ? (it.score ?? '') : (it.completed ? 'done' : (it.watched_pct ? it.watched_pct + '%' : '')))])];
+    const blob = new Blob([rows.map(row => row.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n')], { type: 'text/csv' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `progress-${r.course.id}.csv`; a.click();
+  };
+  view.innerHTML = `<p class="small"><a href="#/reports">← Reports</a></p>
+    <div class="row"><h1 style="flex:1">${esc(r.course.title)}</h1><button class="btn" id="csvBtn">Export CSV</button></div>
+    <div class="stats" style="margin:1rem 0">
+      <div class="card stat"><div class="value">${r.learners.length}</div><div class="label">Learners</div></div>
+      <div class="card stat"><div class="value">${r.learners.filter(l => l.completed_at).length}</div><div class="label">Completed</div></div>
+      <div class="card stat"><div class="value">${avg}%</div><div class="label">Average progress</div></div>
+      <div class="card stat"><div class="value">${r.learners.filter(l => !l.completed_at && l.due_date && l.due_date < today()).length}</div><div class="label">Overdue</div></div>
+    </div>
+    <details class="card" style="margin-bottom:1rem"><summary><strong>Assign learners</strong></summary>
+      <form id="assignForm" style="margin-top:.8rem"><div class="form-grid">
+        <div class="field"><label>Learners</label><select name="users" multiple size="5">${users.filter(u => !enrolledIds.has(u.id) && u.active).map(u => `<option value="${u.id}">${esc(u.name)} (${esc(u.role)})</option>`).join('')}</select></div>
+        <div class="field"><label>Due date (optional)</label><input type="date" name="due_date"></div>
+      </div><button class="btn primary">Assign course</button></form></details>
+    <div class="card table-wrap"><table>
+      <thead><tr><th>Learner</th><th style="min-width:140px">Progress</th>${r.items.map((it, i) => `<th title="${esc(it.title)}">${it.kind === 'quiz' ? 'Q' : 'L'}${i + 1}</th>`).join('')}<th>Due</th><th>Last active</th></tr></thead>
+      <tbody>${r.learners.map(l => `<tr><td><a href="#/people/${l.id}">${esc(l.name)}</a></td>
+        <td><div class="row"><div style="flex:1">${progressBar(l.progress)}</div><span class="small">${l.progress}%</span></div></td>
+        ${l.items.map((it, i) => {
+          const meta = r.items[i];
+          if (meta.kind === 'quiz') return `<td><span class="cell ${it.completed ? 'done' : it.score != null ? 'part' : ''}" title="${esc(meta.title)}: ${it.score ?? 'not attempted'}">${it.score ?? '–'}</span></td>`;
+          return `<td><span class="cell ${it.completed ? 'done' : it.watched_pct ? 'part' : ''}" title="${esc(meta.title)}${it.watched_pct ? ': ' + it.watched_pct + '% watched' : ''}">${it.completed ? '✓' : it.watched_pct ? '•' : ''}</span></td>`;
+        }).join('')}
+        <td class="small">${l.due_date ? fmtDueDate(l.due_date) : '—'}${!l.completed_at && l.due_date && l.due_date < today() ? ' <span class="badge bad">late</span>' : ''}</td>
+        <td class="small">${fmtDate(l.last_activity_at)}</td></tr>`).join('') || `<tr><td colspan="${r.items.length + 4}" class="muted">No learners enrolled.</td></tr>`}
+      </tbody></table></div>
+    <p class="small muted">L = lesson (✓ complete, • partially watched) · Q = assessment best score. Hover a cell for details.</p>`;
+  $('#csvBtn').onclick = csv;
+  $('#assignForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const user_ids = [...e.target.users.selectedOptions].map(o => Number(o.value));
+    if (!user_ids.length) return toast('Select at least one learner');
+    await api('/api/enrollments', { method: 'POST', body: { user_ids, course_id: Number(id), due_date: e.target.due_date.value || null } });
+    toast(`Assigned to ${user_ids.length} learner(s)`); router();
+  };
+});
+
+// ---------------------------------------------------------------- people
+on('/people', async (view) => {
+  const users = await api('/api/users');
+  const admin = state.user.role === 'admin';
+  const managers = users.filter(u => ['manager', 'admin'].includes(u.role));
+  view.innerHTML = `<div class="row"><h1 style="flex:1">${state.user.role === 'manager' ? 'My team' : 'People'}</h1>${admin ? '<button class="btn primary" id="addBtn">Add user</button>' : ''}</div>
+    <div id="userForm"></div>
+    <div class="card table-wrap"><table><thead><tr><th>Name</th><th>Role</th><th>Department</th><th>Manager</th><th>Status</th>${admin ? '<th>Actions</th>' : ''}</tr></thead><tbody>
+    ${users.map(u => `<tr><td><a href="#/people/${u.id}">${esc(u.name)}</a><div class="muted small">${esc(u.email)}</div></td><td>${esc(u.role)}</td>
+      <td>${esc(u.department || '—')}<div class="muted small">${esc(u.job_title || '')}</div></td><td>${esc(u.manager_name || '—')}</td>
+      <td><div class="row" style="gap:.3rem">${u.active ? '<span class="badge ok">Active</span>' : '<span class="badge">Inactive</span>'}${u.locked ? `<span class="badge bad" style="position:relative"${lockTitle(u.locked_until)}>Locked${lockUntil(u.locked_until) ? `<span class="sr-only"> until ${esc(lockUntil(u.locked_until))}</span>` : ''}</span>` : ''}</div></td>
+      ${admin ? `<td><div class="row actions" style="gap:.4rem;flex-wrap:nowrap"><button class="btn sm" data-edit="${u.id}">Edit</button>
+        <button class="btn sm" data-reset="${u.id}" aria-label="Create reset link for ${esc(u.name)}">Create reset link</button>
+        ${u.locked ? `<button class="btn sm" data-unlock="${u.id}" aria-label="Unlock ${esc(u.name)}${lockUntil(u.locked_until) ? ` (locked until ${esc(lockUntil(u.locked_until))})` : ''}">Unlock</button>` : ''}</div></td>` : ''}</tr>`).join('')}</tbody></table></div>`;
+  const form = (u = {}) => {
+    $('#userForm').innerHTML = `<form class="card" id="uf" style="margin-bottom:1rem"><h3>${u.id ? 'Edit user' : 'New user'}</h3><div class="form-grid">
+      <div class="field"><label for="ufName">Name</label><input id="ufName" name="name" required value="${esc(u.name || '')}"></div>
+      <div class="field"><label for="ufEmail">Email</label><input id="ufEmail" name="email" type="email" required value="${esc(u.email || '')}" ${u.id ? 'disabled' : ''}></div>
+      <div class="field"><label for="ufPw">${u.id ? 'New password (optional)' : 'Password'}</label><input id="ufPw" name="password" autocomplete="new-password" type="password" ${u.id ? '' : 'required'}></div>
+      <div class="field"><label for="ufRole">Role</label><select id="ufRole" name="role">${['learner', 'manager', 'instructor', 'admin'].map(r => `<option ${u.role === r ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
+      <div class="field"><label for="ufMgr">Manager</label><select id="ufMgr" name="manager_id"><option value="">—</option>${managers.filter(m => m.id !== u.id).map(m => `<option value="${m.id}" ${u.manager_id === m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></div>
+      <div class="field"><label for="ufDept">Department</label><input id="ufDept" name="department" value="${esc(u.department || '')}"></div>
+      <div class="field"><label for="ufJob">Job title</label><input id="ufJob" name="job_title" value="${esc(u.job_title || '')}"></div>
+      ${u.id ? `<div class="field"><span aria-hidden="true" style="display:block;font-size:.85rem;margin-bottom:.25rem">&nbsp;</span><label class="check"><input type="checkbox" name="active" ${u.active ? 'checked' : ''}> Active</label></div>` : ''}
+    </div><div class="row"><button class="btn primary">Save</button><button type="button" class="btn" id="cancelU">Cancel</button></div></form>`;
+    $('#cancelU').onclick = () => { $('#userForm').innerHTML = ''; };
+    $('#uf').onsubmit = async (e) => {
+      e.preventDefault();
+      const b = Object.fromEntries(new FormData(e.target));
+      b.manager_id = b.manager_id ? Number(b.manager_id) : null;
+      if (u.id) { b.active = !!e.target.active.checked; if (!b.password) delete b.password; }
+      try { await api(u.id ? `/api/users/${u.id}` : '/api/users', { method: u.id ? 'PUT' : 'POST', body: b }); toast('Saved'); router(); }
+      catch (err) { toast(err.message); }
+    };
+  };
+  const ab = $('#addBtn'); if (ab) ab.onclick = () => form();
+  $$('[data-edit]').forEach(b => b.onclick = () => form(users.find(u => u.id === Number(b.dataset.edit))));
+  $$('[data-unlock]').forEach(b => b.onclick = async () => {
+    const u = users.find(x => x.id === Number(b.dataset.unlock));
+    b.disabled = true; b.textContent = 'Unlocking…';
+    try { await api(`/api/users/${u.id}/unlock`, { method: 'POST' }); toast(`${u.name} is unlocked and can sign in now.`); router(); }
+    catch (err) { toast(err.message); b.disabled = false; b.textContent = 'Unlock'; }
+  });
+  $$('[data-reset]').forEach(b => b.onclick = async () => {
+    const u = users.find(x => x.id === Number(b.dataset.reset));
+    b.disabled = true; b.textContent = 'Creating…';
+    try {
+      const r = await api(`/api/users/${u.id}/reset-link`, { method: 'POST' });
+      b.disabled = false; b.textContent = 'Create reset link';
+      resetLinkDialog(u, r, b);
+    } catch (err) { toast(err.message); b.disabled = false; b.textContent = 'Create reset link'; }
+  });
+});
+
+const fmtDateTime = (iso) => new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+/** Local "HH:MM" a lock ends, or '' if unknown. */
+function lockUntil(until) {
+  const t = Date.parse(until ?? '');
+  return Number.isFinite(t) ? new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+}
+function lockTitle(until) {
+  const s = lockUntil(until);
+  return s ? ` title="Locked until ${esc(s)}"` : '';
+}
+
+/** Admin dialog showing a freshly issued one-time reset link (LMS-7, UX spec 2.4). */
+function resetLinkDialog(u, { url, expires_at }, opener) {
+  $('#resetDialog')?.remove();
+  const first = String(u.name || '').split(' ')[0] || 'They';
+  const hours = Math.round((Date.parse(expires_at) - Date.now()) / 3600000);
+  const d = document.createElement('dialog');
+  d.id = 'resetDialog'; d.className = 'dialog';
+  d.setAttribute('aria-labelledby', 'resetTitle'); d.setAttribute('aria-describedby', 'resetIntro');
+  d.innerHTML = `<h2 id="resetTitle" style="margin-top:0">Reset link for ${esc(u.name)}</h2>
+    <p id="resetIntro">Send this link to ${esc(first)}. They can use it once to set a new password.</p>
+    <div class="field"><label for="resetUrl">Reset link</label><textarea id="resetUrl" class="link-box" readonly rows="3"></textarea>
+      <div class="small muted" id="copyHint" hidden>Press Ctrl+C (⌘C on Mac) to copy.</div></div>
+    <p class="small">Expires ${esc(fmtDateTime(expires_at))}${Number.isFinite(hours) && hours > 0 ? ` (in ${hours} ${hours === 1 ? 'hour' : 'hours'})` : ''}.</p>
+    <div class="alert small"><span aria-hidden="true">ⓘ</span> Copy it now — it won't be shown again. Any earlier link for this user no longer works.</div>
+    ${u.active ? '' : `<div class="alert warn small">${esc(first)}'s account is inactive. They can set a password but can't sign in until you reactivate them.</div>`}
+    <div class="row" style="justify-content:flex-end"><button type="button" class="btn primary" id="copyLink">Copy link</button><button type="button" class="btn" id="resetDone">Done</button></div>
+    <span class="sr-only" aria-live="polite" id="copyLive"></span>`;
+  document.body.appendChild(d);
+  const ta = $('#resetUrl', d), copy = $('#copyLink', d);
+  ta.value = url;
+  ta.addEventListener('focus', () => ta.select());
+  let timer;
+  copy.onclick = async () => {
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('no clipboard');
+      await navigator.clipboard.writeText(url);
+      copy.textContent = 'Copied ✓'; $('#copyLive', d).textContent = 'Link copied';
+      clearTimeout(timer); timer = setTimeout(() => { copy.textContent = 'Copy link'; $('#copyLive', d).textContent = ''; }, 2000);
+    } catch {
+      $('#copyHint', d).hidden = false; ta.focus(); ta.select();
+    }
+  };
+  $('#resetDone', d).onclick = () => d.close();
+  d.addEventListener('click', (e) => { if (e.target === d) d.close(); }); // backdrop click
+  d.addEventListener('close', () => { clearTimeout(timer); d.remove(); if (opener?.isConnected) opener.focus(); });
+  state.cleanup.push(() => { if (d.open) d.close(); d.remove(); });
+  d.showModal();
+  copy.focus();
+}
+
+on('/people/:id', async (view, id) => {
+  const r = await api(`/api/reports/users/${id}`);
+  const s = r.summary;
+  view.innerHTML = `<p class="small"><a href="#/people">← People</a></p>
+    <h1>${esc(r.user.name)}</h1><p class="muted">${esc(r.user.job_title || r.user.role)} · ${esc(r.user.department || '')} · ${esc(r.user.email)}</p>
+    <div class="stats" style="margin:1rem 0">
+      <div class="card stat"><div class="value">${s.completed}/${s.enrolled}</div><div class="label">Courses completed</div></div>
+      <div class="card stat"><div class="value">${s.avg_quiz_score ?? '—'}${s.avg_quiz_score != null ? '%' : ''}</div><div class="label">Avg. assessment</div></div>
+      <div class="card stat"><div class="value">${s.watch_minutes}</div><div class="label">Minutes watched</div></div>
+      <div class="card stat"><div class="value">${s.overdue}</div><div class="label">Overdue</div></div>
+    </div>
+    <h2>Courses</h2>
+    <div class="card table-wrap"><table><thead><tr><th>Course</th><th style="width:35%">Progress</th><th>Status</th><th>Due</th><th>Last active</th>${isStaff() ? '<th></th>' : ''}</tr></thead><tbody>
+      ${r.courses.map(c => `<tr><td>${canReport() ? `<a href="#/reports/${c.id}">${esc(c.title)}</a>` : esc(c.title)}</td>
+        <td><div class="row"><div style="flex:1">${progressBar(c.progress)}</div><span class="small">${c.progress}%</span></div></td>
+        <td>${statusBadge(c)}</td><td>${c.due_date ? fmtDueDate(c.due_date) : '—'}</td><td>${fmtDate(c.last_activity_at)}</td>
+        ${isStaff() ? `<td><button class="btn sm danger" data-unenroll="${c.enrollment_id}">Unenroll</button></td>` : ''}</tr>`).join('') || '<tr><td colspan="6" class="muted">Not enrolled in any course.</td></tr>'}
+    </tbody></table></div>
+    <h2>Assessment history</h2>
+    <div class="card table-wrap"><table><thead><tr><th>Date</th><th>Course</th><th>Assessment</th><th>Score</th><th>Result</th></tr></thead><tbody>
+      ${r.attempts.map(a => `<tr><td>${fmtDate(a.submitted_at)}</td><td>${esc(a.course)}</td><td>${esc(a.quiz)}</td><td>${a.score}%</td>
+        <td>${a.passed ? '<span class="badge ok">Passed</span>' : '<span class="badge bad">Failed</span>'}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No attempts yet.</td></tr>'}
+    </tbody></table></div>`;
+  $$('[data-unenroll]').forEach(b => b.onclick = async () => {
+    if (!confirm('Remove this enrollment? Progress records for the course are kept but the course will no longer be assigned.')) return;
+    await api(`/api/enrollments/${b.dataset.unenroll}`, { method: 'DELETE' }); router();
+  });
+});
+
+// ---------------------------------------------------------------- course builder (admin / instructor)
+on('/admin/courses', async (view) => {
+  const courses = await api('/api/courses');
+  view.innerHTML = `<div class="row"><h1 style="flex:1">Course builder</h1><button class="btn primary" id="newC">New course</button></div>
+    <div id="cform"></div><div class="grid" style="margin-top:1rem">${courses.map(c => `<a class="card" href="#/admin/course/${c.id}" style="color:inherit">
+      ${thumb(c)}<div class="row">${c.published ? '<span class="badge ok">Published</span>' : '<span class="badge warn">Draft</span>'}<span class="badge">${c.module_count} modules</span><span class="badge">${c.learner_count} learners</span></div>
+      <h3 style="margin-top:.5rem">${esc(c.title)}</h3></a>`).join('')}</div>`;
+  $('#newC').onclick = () => {
+    $('#cform').innerHTML = courseForm({});
+    bindCourseForm(async (b) => { const c = await api('/api/courses', { method: 'POST', body: b }); go(`/admin/course/${c.id}`); });
+  };
+});
+
+function courseForm(c) {
+  return `<form class="card" id="courseForm"><div class="form-grid">
+    <div class="field"><label>Title</label><input name="title" required value="${esc(c.title || '')}"></div>
+    <div class="field"><label>Category</label><input name="category" value="${esc(c.category || '')}" placeholder="Compliance, Soft skills…"></div>
+    <div class="field"><label>Level</label><select name="level">${['Beginner', 'Intermediate', 'Advanced'].map(l => `<option ${c.level === l ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+    <div class="field"><label>Thumbnail URL (optional)</label><input name="thumbnail_url" value="${esc(c.thumbnail_url || '')}"></div>
+    </div>
+    <div class="field"><label>Description</label><textarea name="description">${esc(c.description || '')}</textarea></div>
+    <div class="row" style="margin-bottom:.8rem">
+      <label class="check"><input type="checkbox" name="sequential" ${c.sequential ?? 1 ? 'checked' : ''}> Sequential (lock items until previous are complete)</label>
+      <label class="check"><input type="checkbox" name="published" ${c.published ? 'checked' : ''}> Published</label>
+    </div>
+    <button class="btn primary">Save course</button></form>`;
+}
+function bindCourseForm(onSave) {
+  $('#courseForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target, b = Object.fromEntries(new FormData(f));
+    b.sequential = f.sequential.checked; b.published = f.published.checked;
+    try { await onSave(b); } catch (err) { toast(err.message); }
+  };
+}
+
+async function uploadFile(file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/uploads');
+    xhr.setRequestHeader('Authorization', `Bearer ${state.token}`);
+    xhr.setRequestHeader('X-Filename', encodeURIComponent(file.name));
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress?.(Math.round(e.loaded / e.total * 100));
+    xhr.onload = () => { const d = JSON.parse(xhr.responseText || '{}'); xhr.status < 300 ? resolve(d) : reject(new Error(d.error || 'Upload failed')); };
+    xhr.onerror = () => reject(new Error('Upload failed'));
+    xhr.send(file);
+  });
+}
+
+on('/admin/course/:id', async (view, id) => {
+  const c = await api(`/api/courses/${id}`);
+  view.innerHTML = `<p class="small"><a href="#/admin/courses">← Course builder</a> · <a href="#/course/${c.id}">Preview as learner</a> · <a href="#/reports/${c.id}">Progress report</a></p>
+    <h1>${esc(c.title)}</h1>
+    <details class="card" style="margin:1rem 0"><summary><strong>Course settings</strong></summary><div style="margin-top:1rem">${courseForm(c)}</div>
+      <button class="btn danger" id="delCourse" style="margin-top:.8rem">Delete course</button></details>
+    <div class="row"><h2 style="flex:1">Curriculum</h2><button class="btn primary" id="addModule">+ Add module</button></div>
+    <div id="mods">${c.modules.map((m, i) => `
+      <div class="module"><div class="module-head"><span>Module ${i + 1}:</span><input value="${esc(m.title)}" data-mtitle="${m.id}" style="flex:1;font-weight:600">
+        <button class="btn sm danger" data-delm="${m.id}">Delete</button></div>
+        ${m.lessons.map(l => `<div class="item">${itemIcon({ ...l, completed: false, locked: false })}<div style="flex:1"><div>${esc(l.title)}</div><div class="small muted">${itemMeta({ ...l, watched_duration: 0 })}</div></div>
+          <button class="btn sm" data-editl="${l.id}" data-m="${m.id}">Edit</button><button class="btn sm danger" data-dell="${l.id}">✕</button></div>`).join('')}
+        ${m.quizzes.map(q => `<div class="item"><span class="icon">?</span><div style="flex:1"><div>${esc(q.title)}</div><div class="small muted">${q.question_count} questions · pass ${q.pass_mark}% · ${q.max_attempts || '∞'} attempts</div></div>
+          <a class="btn sm" href="#/admin/quiz/${q.id}">Questions</a><button class="btn sm danger" data-delq="${q.id}">✕</button></div>`).join('')}
+        <div class="item"><button class="btn sm" data-addl="${m.id}">+ Lesson</button><button class="btn sm" data-addq="${m.id}">+ Assessment</button></div>
+        <div data-lform="${m.id}"></div>
+      </div>`).join('') || '<p class="muted">Add your first module.</p>'}</div>`;
+
+  bindCourseForm(async (b) => { await api(`/api/courses/${id}`, { method: 'PUT', body: b }); toast('Course saved'); router(); });
+  $('#delCourse').onclick = async () => { if (confirm('Delete this course and all learner progress?')) { await api(`/api/courses/${id}`, { method: 'DELETE' }); go('/admin/courses'); } };
+  $('#addModule').onclick = async () => { await api(`/api/courses/${id}/modules`, { method: 'POST', body: { title: 'New module' } }); router(); };
+  $$('[data-mtitle]').forEach(i => i.onchange = async () => { await api(`/api/modules/${i.dataset.mtitle}`, { method: 'PUT', body: { title: i.value } }); toast('Module renamed'); });
+  $$('[data-delm]').forEach(b => b.onclick = async () => { if (confirm('Delete module and its content?')) { await api(`/api/modules/${b.dataset.delm}`, { method: 'DELETE' }); router(); } });
+  $$('[data-dell]').forEach(b => b.onclick = async () => { if (confirm('Delete lesson?')) { await api(`/api/lessons/${b.dataset.dell}`, { method: 'DELETE' }); router(); } });
+  $$('[data-delq]').forEach(b => b.onclick = async () => { if (confirm('Delete assessment and attempts?')) { await api(`/api/quizzes/${b.dataset.delq}`, { method: 'DELETE' }); router(); } });
+  $$('[data-addq]').forEach(b => b.onclick = async () => {
+    const q = await api(`/api/modules/${b.dataset.addq}/quizzes`, { method: 'POST', body: { title: 'Module assessment' } });
+    go(`/admin/quiz/${q.id}`);
+  });
+  const allLessons = c.modules.flatMap(m => m.lessons);
+  const lessonForm = (moduleId, l = { type: 'video' }) => {
+    const box = $(`[data-lform="${moduleId}"]`);
+    box.innerHTML = `<form class="stack" style="padding:1rem;border-top:1px solid var(--border)" id="lf">
+      <div class="form-grid">
+        <div class="field"><label>Lesson title</label><input name="title" required value="${esc(l.title || '')}"></div>
+        <div class="field"><label>Type</label><select name="type">${['video', 'text', 'pdf'].map(t => `<option ${l.type === t ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+      </div>
+      <div class="field" data-for="video"><label>Video — paste a URL (.mp4/.webm) or upload a file</label>
+        <div class="row"><input name="video_url" value="${esc(l.video_url || '')}" placeholder="https://…/video.mp4" style="flex:1"><input type="file" accept="video/*" data-up="video_url" style="width:auto"></div>
+        <div class="small muted" data-status="video_url"></div></div>
+      <div class="field" data-for="pdf"><label>Document (PDF) or attachment</label>
+        <div class="row"><input name="attachment_url" value="${esc(l.attachment_url || '')}" style="flex:1"><input type="file" data-up="attachment_url" style="width:auto"></div>
+        <div class="small muted" data-status="attachment_url"></div></div>
+      <div class="field"><label>Content / notes (supports # headings, **bold**, - lists)</label><textarea name="content">${esc(l.content || '')}</textarea></div>
+      <div class="row"><button class="btn primary">${l.id ? 'Save lesson' : 'Add lesson'}</button><button type="button" class="btn" id="lcancel">Cancel</button></div></form>`;
+    const f = $('#lf', box);
+    const sync = () => { $('[data-for=video]', f).style.display = f.type.value === 'video' ? '' : 'none'; };
+    f.type.onchange = sync; sync();
+    $$('[data-up]', f).forEach(inp => inp.onchange = async () => {
+      const file = inp.files[0]; if (!file) return;
+      const st = $(`[data-status="${inp.dataset.up}"]`, f);
+      try { const r = await uploadFile(file, p => { st.textContent = `Uploading… ${p}%`; }); f[inp.dataset.up].value = r.url; st.textContent = `Uploaded ${r.name}`; }
+      catch (e) { st.textContent = e.message; }
+    });
+    $('#lcancel', f).onclick = () => { box.innerHTML = ''; };
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const b = Object.fromEntries(new FormData(f));
+      // Read real duration from the video so the "90% watched" rule has an accurate denominator.
+      if (b.type === 'video' && b.video_url) b.duration_sec = await probeDuration(b.video_url).catch(() => 0) || l.duration_sec || 0;
+      await api(l.id ? `/api/lessons/${l.id}` : `/api/modules/${moduleId}/lessons`, { method: l.id ? 'PUT' : 'POST', body: b });
+      toast('Lesson saved'); router();
+    };
+  };
+  $$('[data-addl]').forEach(b => b.onclick = () => lessonForm(b.dataset.addl));
+  $$('[data-editl]').forEach(b => b.onclick = () => lessonForm(b.dataset.m, allLessons.find(l => l.id === Number(b.dataset.editl))));
+});
+
+function probeDuration(url) {
+  return new Promise((resolve, reject) => {
+    const v = document.createElement('video'); v.preload = 'metadata'; v.src = url;
+    v.onloadedmetadata = () => resolve(Math.round(v.duration)); v.onerror = reject;
+    setTimeout(() => reject(new Error('timeout')), 8000);
+  });
+}
+
+on('/admin/quiz/:id', async (view, id) => {
+  const q = await api(`/api/quizzes/${id}`);
+  view.innerHTML = `<p class="small"><a href="#/admin/course/${q.course.id}">← ${esc(q.course.title)}</a></p>
+    <h1>Assessment: ${esc(q.title)}</h1>
+    <form class="card" id="qs"><div class="form-grid">
+      <div class="field"><label>Title</label><input name="title" value="${esc(q.title)}"></div>
+      <div class="field"><label>Pass mark (%)</label><input name="pass_mark" type="number" min="0" max="100" value="${q.pass_mark}"></div>
+      <div class="field"><label>Max attempts (0 = unlimited)</label><input name="max_attempts" type="number" min="0" value="${q.max_attempts}"></div>
+      <div class="field"><label>Time limit (minutes, 0 = none)</label><input name="time_limit_min" type="number" min="0" value="${q.time_limit_min}"></div>
+    </div><div class="field"><label>Description</label><input name="description" value="${esc(q.description || '')}"></div>
+    <label class="check" style="margin-bottom:.8rem"><input type="checkbox" name="shuffle" ${q.shuffle ? 'checked' : ''}> Shuffle question order</label>
+    <button class="btn primary">Save settings</button></form>
+    <h2>Questions (${q.questions.length})</h2>
+    ${q.questions.map((qq, i) => `<div class="card question"><div class="row"><h3 style="flex:1">${i + 1}. ${esc(qq.text)}</h3><span class="badge">${qq.type}</span><span class="badge">${qq.points} pt</span>
+      <button class="btn sm danger" data-delqq="${qq.id}">Delete</button></div>
+      ${qq.options.map((o, oi) => `<div class="option ${qq.correct.includes(oi) ? 'correct' : ''}">${qq.correct.includes(oi) ? '✓' : '○'} ${esc(o)}</div>`).join('')}
+      ${qq.explanation ? `<p class="small muted">Explanation: ${esc(qq.explanation)}</p>` : ''}</div>`).join('')}
+    <h2>Add question</h2>
+    <form class="card" id="nq">
+      <div class="form-grid"><div class="field" style="grid-column:1/-1"><label>Question</label><input name="text" required></div>
+        <div class="field"><label>Type</label><select name="type"><option value="single">Single choice</option><option value="multiple">Multiple choice</option><option value="truefalse">True / False</option></select></div>
+        <div class="field"><label>Points</label><input name="points" type="number" min="1" value="1"></div></div>
+      <div id="opts"></div>
+      <div class="field"><label>Explanation (shown after passing)</label><input name="explanation"></div>
+      <button class="btn primary">Add question</button></form>`;
+  $('#qs').onsubmit = async (e) => {
+    e.preventDefault(); const f = e.target; const b = Object.fromEntries(new FormData(f));
+    ['pass_mark', 'max_attempts', 'time_limit_min'].forEach(k => b[k] = Number(b[k])); b.shuffle = f.shuffle.checked ? 1 : 0;
+    await api(`/api/quizzes/${id}`, { method: 'PUT', body: b }); toast('Saved');
+  };
+  $$('[data-delqq]').forEach(b => b.onclick = async () => { await api(`/api/questions/${b.dataset.delqq}`, { method: 'DELETE' }); router(); });
+  const nq = $('#nq');
+  const drawOpts = () => {
+    const t = nq.type.value;
+    if (t === 'truefalse') { $('#opts').innerHTML = `<div class="field"><label>Correct answer</label><label class="check"><input type="radio" name="c" value="0" checked> True</label><label class="check"><input type="radio" name="c" value="1"> False</label></div>`; return; }
+    $('#opts').innerHTML = `<label>Options (tick the correct ${t === 'multiple' ? 'ones' : 'one'})</label>${[0, 1, 2, 3].map(i => `<div class="row field">
+      <input type="${t === 'multiple' ? 'checkbox' : 'radio'}" name="c" value="${i}" style="width:auto" ${i === 0 ? 'checked' : ''}><input name="opt${i}" placeholder="Option ${i + 1}${i > 1 ? ' (optional)' : ''}" style="flex:1"></div>`).join('')}`;
+  };
+  nq.type.onchange = drawOpts; drawOpts();
+  nq.onsubmit = async (e) => {
+    e.preventDefault();
+    const t = nq.type.value;
+    let options = t === 'truefalse' ? ['True', 'False'] : [0, 1, 2, 3].map(i => nq[`opt${i}`].value.trim());
+    const checked = $$('[name=c]:checked', nq).map(i => Number(i.value));
+    // drop empty options and remap correct indexes
+    const keep = options.map((o, i) => o ? i : -1).filter(i => i >= 0);
+    const correct = checked.filter(i => keep.includes(i)).map(i => keep.indexOf(i));
+    options = keep.map(i => options[i]);
+    try {
+      await api(`/api/quizzes/${id}/questions`, { method: 'POST', body: { text: nq.text.value, type: t, options, correct, points: Number(nq.points.value), explanation: nq.explanation.value } });
+      toast('Question added'); router();
+    } catch (err) { toast(err.message); }
+  };
+});
+
+// ---------------------------------------------------------------- password reset (public, no app shell)
+on('/reset/:token', async (view, token) => {
+  const prevTitle = document.title;
+  document.title = 'Reset password · Learning Hub';
+  state.cleanup.push(() => { document.title = prevTitle; });
+  const card = (inner) => {
+    view.innerHTML = `<div class="auth"><div class="card"><div class="brand"><span class="logo">LH</span> Learning Hub</div>${inner}</div></div>`;
+  };
+  const focusH1 = () => $('h1', view)?.focus();
+  // Drop the token from the address bar and history once it is spent or rejected. replaceState fires no
+  // hashchange, so links to #/dashboard must re-run the router themselves (the hash no longer changes).
+  const forgetToken = () => { try { history.replaceState(null, '', '#/dashboard'); } catch {} };
+  const toDashboard = (sel, before) => {
+    $(sel, view).onclick = (e) => { e.preventDefault(); before?.(); router(); };
+  };
+  const invalid = () => {
+    forgetToken();
+    card(`<h1 tabindex="-1">Link not valid</h1>
+      <div class="alert bad">This reset link is invalid or has expired. Ask your administrator for a new one.</div>
+      <a class="btn" id="toSignIn" href="#/dashboard">Go to sign in</a>`);
+    toDashboard('#toSignIn');
+    focusH1();
+  };
+  if (!/^[0-9a-f]{64}$/.test(token)) return invalid();
+
+  const check = async () => {
+    card('<h1 tabindex="-1">Reset password</h1><p class="muted">Checking your link…</p>');
+    let info;
+    try { info = await api('/api/auth/reset/check', { method: 'POST', body: { token } }); }
+    catch (err) {
+      if (err.status === 400) return invalid();
+      card(`<h1 tabindex="-1">Reset password</h1>
+        <div class="alert bad">Couldn't check your link. Check your connection and try again.</div>
+        <button class="btn" id="retryCheck">Try again</button>`);
+      $('#retryCheck', view).onclick = check;
+      return focusH1();
+    }
+    if (!view.isConnected) return;
+    showForm(info);
+  };
+
+  const showForm = (info) => {
+    card(`<h1 tabindex="-1">Set a new password</h1>
+      <p class="muted">For ${esc(info.email_hint)}. Use at least 6 characters.${info.expires_at ? ` Link expires ${esc(fmtDateTime(info.expires_at))}.` : ''}</p>
+      <div id="resetErr" role="alert"></div>
+      <form id="resetForm" novalidate>
+        <div class="field"><label for="pw">New password</label>
+          <input id="pw" name="password" type="password" autocomplete="new-password" minlength="6" required>
+          <div class="field-error" id="pwErr"></div></div>
+        <div class="field"><label for="pw2">Confirm new password</label>
+          <input id="pw2" name="password2" type="password" autocomplete="new-password" minlength="6" required>
+          <div class="field-error" id="pw2Err"></div></div>
+        <button class="btn primary" id="setPw" style="width:100%;justify-content:center">Set password</button>
+      </form>
+      <p class="small"><a href="#/dashboard">Back to sign in</a></p>`);
+    const f = $('#resetForm', view), pw = f.password, pw2 = f.password2, btn = $('#setPw', view);
+    const setErr = (input, id, msg) => {
+      $('#' + id, view).textContent = msg || '';
+      if (msg) { input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', id); }
+      else { input.removeAttribute('aria-invalid'); input.removeAttribute('aria-describedby'); }
+    };
+    pw.addEventListener('input', () => setErr(pw, 'pwErr', ''));
+    pw2.addEventListener('input', () => setErr(pw2, 'pw2Err', ''));
+    pw.focus();
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      $('#resetErr', view).innerHTML = '';
+      const short = pw.value.length < 6, mismatch = pw2.value !== pw.value;
+      setErr(pw, 'pwErr', short ? 'Use at least 6 characters.' : '');
+      setErr(pw2, 'pw2Err', mismatch ? "Passwords don't match." : '');
+      if (short) return pw.focus();
+      if (mismatch) return pw2.focus();
+      btn.disabled = true; btn.textContent = 'Saving…'; pw.readOnly = pw2.readOnly = true;
+      try {
+        await api('/api/auth/reset', { method: 'POST', body: { token, password: pw.value } });
+      } catch (err) {
+        btn.disabled = false; btn.textContent = 'Set password'; pw.readOnly = pw2.readOnly = false;
+        if (err.status === 400 && /least 6/i.test(err.message)) { setErr(pw, 'pwErr', err.message); return pw.focus(); }
+        if (err.status === 400) return invalid();
+        $('#resetErr', view).innerHTML = '<div class="alert bad">Couldn\'t update your password. Check your connection and try again.</div>';
+        return;
+      }
+      card(`<h1 tabindex="-1">Password updated</h1>
+        <div class="alert ok">Your password has been changed. Sign in with your new password.</div>
+        <a class="btn primary" id="toSignIn" href="#/dashboard" style="width:100%;justify-content:center">Sign in</a>`);
+      forgetToken();
+      toDashboard('#toSignIn', () => { state.token = null; state.user = null; localStorage.removeItem('lms_token'); });
+      focusH1();
+    };
+  };
+  await check();
+}, { public: true, bare: true });
+
+// ---------------------------------------------------------------- boot
+router();

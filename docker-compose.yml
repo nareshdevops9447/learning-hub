@@ -1,0 +1,51 @@
+# Learning Hub LMS.
+#   docker compose up -d --build                 -> http://localhost:3000
+#   LMS_DOMAIN=lms.example.com docker compose --profile https up -d --build
+# See docs/ops/runbook.md.
+name: lms
+
+services:
+  lms:
+    build: .
+    image: lms:${LMS_TAG:-latest}
+    init: true            # tini as PID 1 so SIGTERM stops node promptly
+    restart: unless-stopped
+    ports:
+      - "${LMS_PORT:-3000}:3000"
+    environment:
+      PORT: "3000"
+      LMS_DB: /app/data/data.db
+      # Origin used in admin-issued password reset links (ADR-0003).
+      # Set it in production, e.g. https://lms.example.com
+      PUBLIC_URL: ${PUBLIC_URL:-}
+    volumes:
+      - lms-data:/app/data
+      - lms-uploads:/app/uploads
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  # Optional HTTPS reverse proxy (automatic certificates). Off by default;
+  # enable with `--profile https` and set LMS_DOMAIN to a public DNS name.
+  caddy:
+    image: caddy:2-alpine
+    profiles: [https]
+    restart: unless-stopped
+    depends_on:
+      lms:
+        condition: service_healthy
+    command: caddy reverse-proxy --from ${LMS_DOMAIN:-localhost} --to lms:3000
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  lms-data:
+  lms-uploads:
+  caddy-data:
+  caddy-config:

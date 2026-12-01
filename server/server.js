@@ -1,0 +1,762 @@
+// LMS HTTP server — zero dependencies (node:http + node:sqlite).
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { db, tx, hashPassword, verifyPassword } from './db.js';
+import { getNotifications } from './notifications.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PUBLIC = path.join(ROOT, 'public');
+const UPLOADS = path.join(ROOT, 'uploads');
+const PORT = Number(process.env.PORT || 3000);
+const MAX_UPLOAD = 500 * 1024 * 1024; // 500 MB
+const VIDEO_COMPLETE_RATIO = 0.9;      // must really watch 90% of a video
+fs.mkdirSync(UPLOADS, { recursive: true });
+
+// ======================================================================
+// Tiny router
+// ======================================================================
+const routes = [];
+function route(method, pattern, ...handlers) {
+  const keys = [];
+  const re = new RegExp('^' + pattern.replace(/:(\w+)/g, (_, k) => { keys.push(k); return '([^/]+)'; }) + '/?$');
+  routes.push({ method, re, keys, handlers });
+}
+class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+const fail = (status, msg) => { throw new HttpError(status, msg); };
+
+function send(res, status, data) {
+  const body = JSON.stringify(data);
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(body);
+}
+async function readJson(req) {
+  const chunks = []; let size = 0;
+  for await (const c of req) { size += c.length; if (size > 2e6) fail(413, 'Body too large'); chunks.push(c); }
+  if (!chunks.length) return {};
+  let b;
+  try { b = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { fail(400, 'Invalid JSON'); }
+  if (!b || typeof b !== 'object' || Array.isArray(b)) fail(400, 'Invalid JSON'); // every route expects an object body
+  return b;
+}
+
+// ======================================================================
+// Auth middleware
+// ======================================================================
+function authenticate(req) {
+  const h = req.headers.authorization || '';
+  const token = h.startsWith('Bearer ') ? h.slice(7) : null;
+  if (!token) fail(401, 'Not signed in');
+  const row = db.prepare(`SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id
+    WHERE s.token = ? AND s.expires_at > datetime('now') AND u.active = 1`).get(token);
+  if (!row) fail(401, 'Session expired');
+  req.user = publicUser(row); req.token = token;
+}
+const auth = (req) => authenticate(req);
+const roles = (...allowed) => (req) => { authenticate(req); if (!allowed.includes(req.user.role)) fail(403, 'Forbidden'); };
+const STAFF = ['admin', 'instructor'];
+const isStaff = (u) => STAFF.includes(u.role);
+const publicUser = (u) => { if (!u) return u; const { password_hash, failed_logins, locked_until, ...rest } = u; return rest; };
+
+// ======================================================================
+// Domain logic: course outline, locking & progress
+// ======================================================================
+const sqlTime = (t) => new Date(String(t).replace(' ', 'T') + 'Z').getTime();
+const parse = (s, d = null) => { try { return s == null ? d : JSON.parse(s); } catch { return d; } };
+
+function getCourse(id) {
+  const c = db.prepare('SELECT * FROM courses WHERE id = ?').get(id);
+  if (!c) fail(404, 'Course not found');
+  return c;
+}
+function getEnrollment(userId, courseId) {
+  return db.prepare('SELECT * FROM enrollments WHERE user_id = ? AND course_id = ?').get(userId, courseId);
+}
+
+/** Ordered list of learning items (lessons then quizzes per module) with the user's status. */
+function courseItems(courseId, userId) {
+  const modules = db.prepare('SELECT * FROM modules WHERE course_id = ? ORDER BY position, id').all(courseId);
+  const lessonStmt = db.prepare(`SELECT l.*, lp.completed, lp.last_position, lp.watched_seconds, lp.duration AS watched_duration
+    FROM lessons l LEFT JOIN lesson_progress lp ON lp.lesson_id = l.id AND lp.user_id = ?
+    WHERE l.module_id = ? ORDER BY l.position, l.id`);
+  const quizStmt = db.prepare(`SELECT q.*,
+      (SELECT COUNT(*) FROM questions WHERE quiz_id = q.id) AS question_count,
+      (SELECT MAX(score) FROM quiz_attempts WHERE quiz_id = q.id AND user_id = ? AND submitted_at IS NOT NULL) AS best_score,
+      (SELECT MAX(passed) FROM quiz_attempts WHERE quiz_id = q.id AND user_id = ? AND submitted_at IS NOT NULL) AS passed,
+      (SELECT COUNT(*) FROM quiz_attempts WHERE quiz_id = q.id AND user_id = ? AND submitted_at IS NOT NULL) AS attempts_used
+    FROM quizzes q WHERE q.module_id = ? ORDER BY q.position, q.id`);
+  const flat = [];
+  for (const m of modules) {
+    m.lessons = lessonStmt.all(userId, m.id).map(l => ({ ...l, kind: 'lesson', completed: !!l.completed }));
+    m.quizzes = quizStmt.all(userId, userId, userId, m.id).map(q => ({ ...q, kind: 'quiz', completed: !!q.passed, passed: !!q.passed }));
+    flat.push(...m.lessons, ...m.quizzes);
+  }
+  return { modules, flat };
+}
+
+function applyLocks(course, flat, bypass) {
+  let prevDone = true;
+  for (const it of flat) {
+    it.locked = !bypass && course.sequential && !prevDone;
+    prevDone = prevDone && it.completed;
+  }
+}
+
+/** Recalculate a user's progress % for a course, issue certificate at 100%. */
+function recomputeProgress(userId, courseId) {
+  const enr = getEnrollment(userId, courseId);
+  if (!enr) return null;
+  const { flat } = courseItems(courseId, userId);
+  const done = flat.filter(i => i.completed).length;
+  const pct = flat.length ? Math.round((done / flat.length) * 100) : 0;
+  const completedAt = pct === 100 ? (enr.completed_at || new Date().toISOString()) : null;
+  db.prepare(`UPDATE enrollments SET progress = ?, completed_at = ?, last_activity_at = datetime('now') WHERE id = ?`)
+    .run(pct, completedAt, enr.id);
+  if (pct === 100) {
+    db.prepare('INSERT OR IGNORE INTO certificates (user_id, course_id, code) VALUES (?,?,?)')
+      .run(userId, courseId, crypto.randomBytes(6).toString('hex').toUpperCase());
+  }
+  return { progress: pct, completed: done, total: flat.length, completed_at: completedAt };
+}
+
+/** Find an item, verify enrollment & lock state for a learner. Returns { course, item }. */
+function accessItem(user, kind, id) {
+  const table = kind === 'lesson' ? 'lessons' : 'quizzes';
+  const row = db.prepare(`SELECT x.id, m.course_id FROM ${table} x JOIN modules m ON m.id = x.module_id WHERE x.id = ?`).get(id);
+  if (!row) fail(404, `${kind} not found`);
+  const course = getCourse(row.course_id);
+  const staff = isStaff(user);
+  if (!staff) {
+    if (!course.published) fail(404, 'Course not available');
+    if (!getEnrollment(user.id, course.id)) fail(403, 'Enroll in this course first');
+  }
+  const { flat } = courseItems(course.id, user.id);
+  applyLocks(course, flat, staff);
+  const item = flat.find(i => i.kind === kind && i.id === Number(id));
+  if (item.locked) fail(423, 'Complete the previous items first');
+  return { course, item, flat };
+}
+
+function learningSummary(userId) {
+  const courses = db.prepare(`SELECT c.title, e.progress, e.completed_at, e.due_date FROM enrollments e
+    JOIN courses c ON c.id = e.course_id WHERE e.user_id = ?`).all(userId);
+  const quiz = db.prepare(`SELECT AVG(best) AS avg_score, COUNT(*) AS quizzes FROM
+    (SELECT MAX(score) AS best FROM quiz_attempts WHERE user_id = ? AND submitted_at IS NOT NULL GROUP BY quiz_id)`).get(userId);
+  const watched = db.prepare('SELECT COALESCE(SUM(watched_seconds),0) AS s FROM lesson_progress WHERE user_id = ?').get(userId).s;
+  return {
+    enrolled: courses.length,
+    completed: courses.filter(c => c.completed_at).length,
+    overdue: courses.filter(c => !c.completed_at && c.due_date && c.due_date < new Date().toISOString().slice(0, 10)).length,
+    avg_quiz_score: quiz.avg_score == null ? null : Math.round(quiz.avg_score),
+    quizzes_taken: quiz.quizzes,
+    watch_minutes: Math.round(watched / 60),
+    courses,
+  };
+}
+
+// ======================================================================
+// Routes: auth
+// ======================================================================
+function createSession(userId) {
+  const token = crypto.randomBytes(32).toString('hex');
+  db.prepare(`INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, datetime('now', '+7 days'))`).run(token, userId);
+  return token;
+}
+// LMS-1: liveness + DB probe, no auth. A failed probe returns 503 without logging a stack per call.
+route('GET', '/api/health', (req, res) => {
+  try { db.prepare('SELECT 1 AS ok').get(); } catch { return send(res, 503, { status: 'error', db: 'error' }); }
+  send(res, 200, { status: 'ok', db: 'ok' });
+});
+
+// LMS-7 / ADR-0003: lockout and admin-issued reset links.
+const MAX_FAILED_LOGINS = 5;
+const LOCK_MINUTES = 15;
+const RESET_TTL_HOURS = 24;
+const INVALID_RESET = 'Invalid or expired reset link';
+const TOKEN_RE = /^[0-9a-f]{64}$/;
+const sha256hex = (s) => crypto.createHash('sha256').update(s).digest('hex');
+const isoTime = (t) => (t == null ? null : new Date(sqlTime(t)).toISOString());
+
+route('POST', '/api/auth/login', async (req, res) => {
+  const { email, password } = await readJson(req);
+  const u = db.prepare(`SELECT *, (locked_until IS NOT NULL AND locked_until > datetime('now')) AS is_locked
+    FROM users WHERE email = ? AND active = 1`).get(String(email || ''));
+  if (!u) fail(401, 'Invalid email or password');
+  if (u.is_locked) {
+    // Locked: do not verify the password, count the attempt or extend the lock.
+    return send(res, 423, { error: 'Account locked. Try again later or ask your administrator to reset your password.', locked_until: isoTime(u.locked_until) });
+  }
+  if (u.locked_until) db.prepare('UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = ?').run(u.id); // expired lock: start fresh
+  if (!verifyPassword(String(password || ''), u.password_hash)) {
+    // One atomic statement so concurrent bad logins cannot skip the threshold.
+    db.prepare(`UPDATE users SET failed_logins = failed_logins + 1,
+      locked_until = CASE WHEN failed_logins + 1 >= ? THEN datetime('now', ?) ELSE NULL END WHERE id = ?`)
+      .run(MAX_FAILED_LOGINS, `+${LOCK_MINUTES} minutes`, u.id);
+    fail(401, 'Invalid email or password');
+  }
+  db.prepare('UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = ?').run(u.id);
+  const { is_locked, ...user } = u;
+  send(res, 200, { token: createSession(u.id), user: publicUser(user) });
+});
+
+/** A valid (unused, unexpired, well-formed) reset row for this token, or undefined. */
+function findReset(token) {
+  token = String(token ?? '');
+  if (!TOKEN_RE.test(token)) return undefined;
+  return db.prepare(`SELECT * FROM password_resets WHERE token_hash = ? AND used_at IS NULL AND expires_at > datetime('now')`).get(sha256hex(token));
+}
+const emailHint = (email) => { const at = email.lastIndexOf('@'); return `${email[0]}\u2022\u2022\u2022${email.slice(at)}`; };
+
+route('POST', '/api/auth/reset/check', async (req, res) => {
+  const { token } = await readJson(req);
+  const r = findReset(token) || fail(400, INVALID_RESET);
+  const u = db.prepare('SELECT email FROM users WHERE id = ?').get(r.user_id);
+  send(res, 200, { valid: true, email_hint: emailHint(u.email), expires_at: isoTime(r.expires_at) });
+});
+route('POST', '/api/auth/reset', async (req, res) => {
+  const { token, password } = await readJson(req);
+  const r = findReset(token) || fail(400, INVALID_RESET);
+  if (String(password ?? '').length < 6) fail(400, 'Password must be at least 6 characters');
+  tx(() => {
+    if (db.prepare(`UPDATE password_resets SET used_at = datetime('now') WHERE id = ? AND used_at IS NULL`).run(r.id).changes !== 1) fail(400, INVALID_RESET);
+    db.prepare('UPDATE users SET password_hash = ?, failed_logins = 0, locked_until = NULL WHERE id = ?').run(hashPassword(String(password)), r.user_id);
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(r.user_id);
+  });
+  send(res, 200, { ok: true });
+});
+route('POST', '/api/auth/register', async (req, res) => {
+  const { name, email, password } = await readJson(req);
+  if (!name || !email || !password || String(password).length < 6) fail(400, 'Name, email and a password of 6+ characters are required');
+  if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(email)) fail(409, 'Email already registered');
+  const id = db.prepare(`INSERT INTO users (name, email, password_hash, role) VALUES (?,?,?, 'learner')`)
+    .run(name, email, hashPassword(password)).lastInsertRowid;
+  const u = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+  send(res, 201, { token: createSession(id), user: publicUser(u) });
+});
+route('POST', '/api/auth/logout', auth, (req, res) => {
+  db.prepare('DELETE FROM sessions WHERE token = ?').run(req.token);
+  send(res, 200, { ok: true });
+});
+route('GET', '/api/me', auth, (req, res) => send(res, 200, req.user));
+// LMS-3 / ADR-0002: due-date notifications, computed at request time.
+route('GET', '/api/notifications', auth, (req, res) => send(res, 200, getNotifications(req.user)));
+
+// ======================================================================
+// Routes: dashboard
+// ======================================================================
+route('GET', '/api/dashboard', auth, (req, res) => {
+  const u = req.user;
+  const mine = db.prepare(`SELECT c.id, c.title, c.category, c.thumbnail_url, e.progress, e.due_date, e.completed_at, e.last_activity_at
+    FROM enrollments e JOIN courses c ON c.id = e.course_id WHERE e.user_id = ? AND c.published = 1
+    ORDER BY e.completed_at IS NOT NULL, e.last_activity_at DESC`).all(u.id);
+  const out = { summary: learningSummary(u.id), courses: mine };
+  if (u.role !== 'learner') {
+    const scope = u.role === 'manager' ? 'WHERE u.manager_id = ' + Number(u.id) : '';
+    out.team = db.prepare(`SELECT u.id, u.name, u.job_title,
+        COUNT(e.id) AS enrolled, SUM(e.completed_at IS NOT NULL) AS completed, ROUND(AVG(e.progress)) AS avg_progress,
+        SUM(e.completed_at IS NULL AND e.due_date < date('now')) AS overdue
+      FROM users u LEFT JOIN enrollments e ON e.user_id = u.id ${scope}
+      ${scope ? 'AND' : 'WHERE'} u.role = 'learner' GROUP BY u.id ORDER BY u.name`).all();
+    out.stats = db.prepare(`SELECT
+        (SELECT COUNT(*) FROM users WHERE role='learner') AS learners,
+        (SELECT COUNT(*) FROM courses WHERE published=1) AS courses,
+        (SELECT COUNT(*) FROM enrollments) AS enrollments,
+        (SELECT COUNT(*) FROM certificates) AS certificates`).get();
+  }
+  send(res, 200, out);
+});
+
+// ======================================================================
+// Routes: courses / modules / lessons
+// ======================================================================
+route('GET', '/api/courses', auth, (req, res) => {
+  const staff = isStaff(req.user);
+  const rows = db.prepare(`SELECT c.*, e.progress, e.completed_at, e.due_date, (e.id IS NOT NULL) AS enrolled,
+      (SELECT COUNT(*) FROM modules WHERE course_id = c.id) AS module_count,
+      (SELECT COUNT(*) FROM lessons l JOIN modules m ON m.id = l.module_id WHERE m.course_id = c.id) AS lesson_count,
+      (SELECT COUNT(*) FROM enrollments WHERE course_id = c.id) AS learner_count
+    FROM courses c LEFT JOIN enrollments e ON e.course_id = c.id AND e.user_id = ?
+    ${staff ? '' : 'WHERE c.published = 1'} ORDER BY c.created_at DESC`).all(req.user.id);
+  send(res, 200, rows.map(r => ({ ...r, enrolled: !!r.enrolled })));
+});
+route('POST', '/api/courses', roles(...STAFF), async (req, res) => {
+  const b = await readJson(req);
+  if (!b.title) fail(400, 'Title required');
+  const id = db.prepare(`INSERT INTO courses (title, description, category, level, thumbnail_url, sequential, published, created_by)
+    VALUES (?,?,?,?,?,?,?,?)`).run(b.title, b.description || '', b.category || '', b.level || 'Beginner',
+    b.thumbnail_url || '', b.sequential ? 1 : 0, b.published ? 1 : 0, req.user.id).lastInsertRowid;
+  send(res, 201, getCourse(id));
+});
+route('GET', '/api/courses/:id', auth, (req, res, p) => {
+  const course = getCourse(p.id);
+  const staff = isStaff(req.user);
+  if (!staff && !course.published) fail(404, 'Course not found');
+  const enrollment = getEnrollment(req.user.id, course.id) || null;
+  const { modules, flat } = courseItems(course.id, req.user.id);
+  applyLocks(course, flat, staff);
+  const certificate = db.prepare('SELECT * FROM certificates WHERE user_id = ? AND course_id = ?').get(req.user.id, course.id) || null;
+  send(res, 200, { ...course, modules, enrollment, certificate,
+    total_items: flat.length, completed_items: flat.filter(i => i.completed).length });
+});
+route('PUT', '/api/courses/:id', roles(...STAFF), async (req, res, p) => {
+  const c = getCourse(p.id); const b = await readJson(req);
+  db.prepare(`UPDATE courses SET title=?, description=?, category=?, level=?, thumbnail_url=?, sequential=?, published=? WHERE id=?`)
+    .run(b.title ?? c.title, b.description ?? c.description, b.category ?? c.category, b.level ?? c.level,
+      b.thumbnail_url ?? c.thumbnail_url, (b.sequential ?? c.sequential) ? 1 : 0, (b.published ?? c.published) ? 1 : 0, c.id);
+  send(res, 200, getCourse(c.id));
+});
+route('DELETE', '/api/courses/:id', roles(...STAFF), (req, res, p) => {
+  db.prepare('DELETE FROM courses WHERE id = ?').run(getCourse(p.id).id);
+  send(res, 200, { ok: true });
+});
+route('POST', '/api/courses/:id/enroll', auth, (req, res, p) => {
+  const c = getCourse(p.id);
+  if (!c.published && !isStaff(req.user)) fail(404, 'Course not found');
+  db.prepare('INSERT OR IGNORE INTO enrollments (user_id, course_id) VALUES (?,?)').run(req.user.id, c.id);
+  send(res, 200, recomputeProgress(req.user.id, c.id));
+});
+
+route('POST', '/api/courses/:id/modules', roles(...STAFF), async (req, res, p) => {
+  const c = getCourse(p.id); const b = await readJson(req);
+  const pos = db.prepare('SELECT COALESCE(MAX(position),0)+1 AS n FROM modules WHERE course_id = ?').get(c.id).n;
+  const id = db.prepare('INSERT INTO modules (course_id, title, position) VALUES (?,?,?)').run(c.id, b.title || 'New module', pos).lastInsertRowid;
+  send(res, 201, db.prepare('SELECT * FROM modules WHERE id = ?').get(id));
+});
+route('PUT', '/api/modules/:id', roles(...STAFF), async (req, res, p) => {
+  const b = await readJson(req);
+  const m = db.prepare('SELECT * FROM modules WHERE id = ?').get(p.id) || fail(404, 'Module not found');
+  db.prepare('UPDATE modules SET title = ?, position = ? WHERE id = ?').run(b.title ?? m.title, b.position ?? m.position, m.id);
+  send(res, 200, { ok: true });
+});
+route('DELETE', '/api/modules/:id', roles(...STAFF), (req, res, p) => {
+  db.prepare('DELETE FROM modules WHERE id = ?').run(p.id); send(res, 200, { ok: true });
+});
+
+const LESSON_FIELDS = ['title', 'type', 'video_url', 'content', 'attachment_url', 'duration_sec', 'position'];
+route('POST', '/api/modules/:id/lessons', roles(...STAFF), async (req, res, p) => {
+  const b = await readJson(req);
+  if (!db.prepare('SELECT 1 FROM modules WHERE id = ?').get(p.id)) fail(404, 'Module not found');
+  const pos = db.prepare('SELECT COALESCE(MAX(position),0)+1 AS n FROM lessons WHERE module_id = ?').get(p.id).n;
+  const id = db.prepare(`INSERT INTO lessons (module_id, title, type, video_url, content, attachment_url, duration_sec, position)
+    VALUES (?,?,?,?,?,?,?,?)`).run(p.id, b.title || 'New lesson', b.type || 'video', b.video_url || null, b.content || '',
+    b.attachment_url || null, Number(b.duration_sec) || 0, pos).lastInsertRowid;
+  send(res, 201, db.prepare('SELECT * FROM lessons WHERE id = ?').get(id));
+});
+route('PUT', '/api/lessons/:id', roles(...STAFF), async (req, res, p) => {
+  const b = await readJson(req);
+  const l = db.prepare('SELECT * FROM lessons WHERE id = ?').get(p.id) || fail(404, 'Lesson not found');
+  const v = LESSON_FIELDS.map(f => b[f] ?? l[f]);
+  db.prepare(`UPDATE lessons SET ${LESSON_FIELDS.map(f => f + '=?').join(',')} WHERE id = ?`).run(...v, l.id);
+  send(res, 200, db.prepare('SELECT * FROM lessons WHERE id = ?').get(l.id));
+});
+route('DELETE', '/api/lessons/:id', roles(...STAFF), (req, res, p) => {
+  db.prepare('DELETE FROM lessons WHERE id = ?').run(p.id); send(res, 200, { ok: true });
+});
+
+route('GET', '/api/lessons/:id', auth, (req, res, p) => {
+  const { course, item, flat } = accessItem(req.user, 'lesson', p.id);
+  const idx = flat.indexOf(item);
+  const nav = (i) => flat[i] ? { kind: flat[i].kind, id: flat[i].id, title: flat[i].title, locked: flat[i].locked } : null;
+  db.prepare(`UPDATE enrollments SET last_activity_at = datetime('now') WHERE user_id = ? AND course_id = ?`).run(req.user.id, course.id);
+  // Start the server-side watch clock: heartbeats can only credit time that has really elapsed since opening.
+  db.prepare(`INSERT INTO lesson_progress (user_id, lesson_id, last_report_at) VALUES (?,?,?)
+    ON CONFLICT(user_id, lesson_id) DO UPDATE SET last_report_at = excluded.last_report_at`).run(req.user.id, item.id, Date.now());
+  send(res, 200, { ...item, course: { id: course.id, title: course.title }, prev: nav(idx - 1), next: nav(idx + 1),
+    required_ratio: VIDEO_COMPLETE_RATIO });
+});
+
+/**
+ * Video heartbeat. Client sends { position, duration, watched_delta } every ~10s.
+ * watched_delta is real playback time since last beat; the server caps it by wall-clock
+ * time elapsed so scrubbing to the end or forging requests cannot fake completion.
+ */
+route('POST', '/api/lessons/:id/progress', auth, async (req, res, p) => {
+  const { course, item } = accessItem(req.user, 'lesson', p.id);
+  const b = await readJson(req);
+  const now = Date.now();
+  const lp = db.prepare('SELECT * FROM lesson_progress WHERE user_id = ? AND lesson_id = ?').get(req.user.id, item.id);
+  const duration = Math.max(Number(b.duration) || 0, item.duration_sec || 0, lp?.duration || 0);
+  const elapsed = lp?.last_report_at ? (now - lp.last_report_at) / 1000 : 0;
+  const delta = Math.max(0, Math.min(Number(b.watched_delta) || 0, elapsed * 2.05 + 1)); // allow up to 2x playback speed
+  const watched = Math.min(duration || Infinity, (lp?.watched_seconds || 0) + delta);
+  const position = Math.max(0, Math.min(Number(b.position) || 0, duration || Infinity));
+  const nowComplete = lp?.completed || (duration > 0 && watched >= duration * VIDEO_COMPLETE_RATIO) ? 1 : 0;
+  db.prepare(`INSERT INTO lesson_progress (user_id, lesson_id, last_position, watched_seconds, duration, completed, completed_at, last_report_at, updated_at)
+      VALUES (?,?,?,?,?,?,?,?, datetime('now'))
+    ON CONFLICT(user_id, lesson_id) DO UPDATE SET last_position=excluded.last_position, watched_seconds=excluded.watched_seconds,
+      duration=excluded.duration, completed=excluded.completed, completed_at=COALESCE(lesson_progress.completed_at, excluded.completed_at),
+      last_report_at=excluded.last_report_at, updated_at=excluded.updated_at`)
+    .run(req.user.id, item.id, position, watched, duration, nowComplete, nowComplete ? new Date().toISOString() : null, now);
+  if (item.duration_sec === 0 && duration > 0) db.prepare('UPDATE lessons SET duration_sec = ? WHERE id = ?').run(Math.round(duration), item.id);
+  const course_progress = nowComplete && !lp?.completed ? recomputeProgress(req.user.id, course.id) : null;
+  send(res, 200, { watched_seconds: watched, duration, completed: !!nowComplete, just_completed: !!(nowComplete && !lp?.completed), course_progress });
+});
+
+/** Mark a text/pdf lesson complete (videos complete only through watch time). */
+route('POST', '/api/lessons/:id/complete', auth, (req, res, p) => {
+  const { course, item } = accessItem(req.user, 'lesson', p.id);
+  if (item.type === 'video' && !isStaff(req.user)) fail(400, `Watch at least ${VIDEO_COMPLETE_RATIO * 100}% of the video to complete it`);
+  db.prepare(`INSERT INTO lesson_progress (user_id, lesson_id, completed, completed_at) VALUES (?,?,1, datetime('now'))
+    ON CONFLICT(user_id, lesson_id) DO UPDATE SET completed = 1, completed_at = COALESCE(completed_at, datetime('now'))`).run(req.user.id, item.id);
+  send(res, 200, { completed: true, course_progress: recomputeProgress(req.user.id, course.id) });
+});
+
+// ======================================================================
+// Routes: quizzes (assessment / appraisal of learning)
+// ======================================================================
+const QUIZ_FIELDS = ['title', 'description', 'pass_mark', 'max_attempts', 'time_limit_min', 'shuffle', 'position'];
+route('POST', '/api/modules/:id/quizzes', roles(...STAFF), async (req, res, p) => {
+  const b = await readJson(req);
+  if (!db.prepare('SELECT 1 FROM modules WHERE id = ?').get(p.id)) fail(404, 'Module not found');
+  const id = db.prepare(`INSERT INTO quizzes (module_id, title, description, pass_mark, max_attempts, time_limit_min) VALUES (?,?,?,?,?,?)`)
+    .run(p.id, b.title || 'Quiz', b.description || '', Number(b.pass_mark ?? 70), Number(b.max_attempts ?? 3), Number(b.time_limit_min ?? 0)).lastInsertRowid;
+  send(res, 201, db.prepare('SELECT * FROM quizzes WHERE id = ?').get(id));
+});
+route('PUT', '/api/quizzes/:id', roles(...STAFF), async (req, res, p) => {
+  const b = await readJson(req);
+  const q = db.prepare('SELECT * FROM quizzes WHERE id = ?').get(p.id) || fail(404, 'Quiz not found');
+  db.prepare(`UPDATE quizzes SET ${QUIZ_FIELDS.map(f => f + '=?').join(',')} WHERE id = ?`).run(...QUIZ_FIELDS.map(f => b[f] ?? q[f]), q.id);
+  send(res, 200, db.prepare('SELECT * FROM quizzes WHERE id = ?').get(q.id));
+});
+route('DELETE', '/api/quizzes/:id', roles(...STAFF), (req, res, p) => {
+  db.prepare('DELETE FROM quizzes WHERE id = ?').run(p.id); send(res, 200, { ok: true });
+});
+route('POST', '/api/quizzes/:id/questions', roles(...STAFF), async (req, res, p) => {
+  const b = await readJson(req);
+  const options = b.type === 'truefalse' ? ['True', 'False'] : (b.options || []).map(String).filter(Boolean);
+  const correct = (b.correct || []).map(Number).filter(i => i >= 0 && i < options.length);
+  if (!b.text || options.length < 2 || !correct.length) fail(400, 'Question text, 2+ options and at least one correct answer are required');
+  if (b.type !== 'multiple' && correct.length !== 1) fail(400, 'Single-answer questions need exactly one correct option');
+  const pos = db.prepare('SELECT COALESCE(MAX(position),0)+1 AS n FROM questions WHERE quiz_id = ?').get(p.id).n;
+  const id = db.prepare(`INSERT INTO questions (quiz_id, text, type, options, correct, explanation, points, position) VALUES (?,?,?,?,?,?,?,?)`)
+    .run(p.id, b.text, b.type || 'single', JSON.stringify(options), JSON.stringify(correct), b.explanation || '', Number(b.points) || 1, pos).lastInsertRowid;
+  send(res, 201, { id });
+});
+route('DELETE', '/api/questions/:id', roles(...STAFF), (req, res, p) => {
+  db.prepare('DELETE FROM questions WHERE id = ?').run(p.id); send(res, 200, { ok: true });
+});
+
+route('GET', '/api/quizzes/:id', auth, (req, res, p) => {
+  const { course, item } = accessItem(req.user, 'quiz', p.id);
+  const staff = isStaff(req.user);
+  const questions = db.prepare('SELECT * FROM questions WHERE quiz_id = ? ORDER BY position, id').all(item.id)
+    .map(q => ({ id: q.id, text: q.text, type: q.type, options: parse(q.options, []), points: q.points,
+      ...(staff ? { correct: parse(q.correct, []), explanation: q.explanation } : {}) }));
+  const attempts = db.prepare(`SELECT id, started_at, submitted_at, score, passed FROM quiz_attempts
+    WHERE quiz_id = ? AND user_id = ? ORDER BY id DESC`).all(item.id, req.user.id);
+  send(res, 200, { ...item, course: { id: course.id, title: course.title }, questions: staff ? questions : undefined,
+    question_count: questions.length, attempts });
+});
+
+/** Start an attempt: returns questions (answers hidden), shuffled if enabled. */
+route('POST', '/api/quizzes/:id/start', auth, (req, res, p) => {
+  const { item } = accessItem(req.user, 'quiz', p.id);
+  if (item.passed && !isStaff(req.user)) fail(400, 'You already passed this assessment');
+  if (item.max_attempts > 0 && item.attempts_used >= item.max_attempts) fail(400, 'No attempts left');
+  let open = db.prepare('SELECT * FROM quiz_attempts WHERE quiz_id = ? AND user_id = ? AND submitted_at IS NULL').get(item.id, req.user.id);
+  if (!open) {
+    const id = db.prepare('INSERT INTO quiz_attempts (user_id, quiz_id) VALUES (?,?)').run(req.user.id, item.id).lastInsertRowid;
+    open = db.prepare('SELECT * FROM quiz_attempts WHERE id = ?').get(id);
+  }
+  let qs = db.prepare('SELECT id, text, type, options, points FROM questions WHERE quiz_id = ? ORDER BY position, id').all(item.id)
+    .map(q => ({ ...q, options: parse(q.options, []) }));
+  if (item.shuffle) qs = qs.sort(() => Math.random() - 0.5);
+  const deadline = item.time_limit_min ? new Date(sqlTime(open.started_at) + item.time_limit_min * 60000).toISOString() : null;
+  send(res, 200, { attempt_id: open.id, started_at: open.started_at, deadline, questions: qs });
+});
+
+route('POST', '/api/attempts/:id/submit', auth, async (req, res, p) => {
+  const at = db.prepare('SELECT * FROM quiz_attempts WHERE id = ? AND user_id = ?').get(p.id, req.user.id) || fail(404, 'Attempt not found');
+  if (at.submitted_at) fail(400, 'Attempt already submitted');
+  const { course, item } = accessItem(req.user, 'quiz', at.quiz_id);
+  const { answers = {} } = await readJson(req);
+  const grace = 30_000;
+  const late = item.time_limit_min && Date.now() > sqlTime(at.started_at) + item.time_limit_min * 60000 + grace;
+  const qs = db.prepare('SELECT * FROM questions WHERE quiz_id = ?').all(item.id);
+  let points = 0, max = 0;
+  const review = qs.map(q => {
+    const correct = parse(q.correct, []).slice().sort();
+    const given = (answers[q.id] || []).map(Number).sort();
+    const ok = !late && correct.length === given.length && correct.every((v, i) => v === given[i]);
+    max += q.points; if (ok) points += q.points;
+    return { id: q.id, text: q.text, options: parse(q.options, []), given, correct, ok, explanation: q.explanation };
+  });
+  const score = max ? Math.round((points / max) * 100) : 0;
+  const passed = score >= item.pass_mark ? 1 : 0;
+  db.prepare(`UPDATE quiz_attempts SET submitted_at = datetime('now'), score = ?, points = ?, max_points = ?, passed = ?, answers = ? WHERE id = ?`)
+    .run(score, points, max, passed, JSON.stringify(answers), at.id);
+  const course_progress = recomputeProgress(req.user.id, course.id);
+  send(res, 200, { score, points, max_points: max, passed: !!passed, late: !!late, pass_mark: item.pass_mark,
+    attempts_left: item.max_attempts ? Math.max(0, item.max_attempts - item.attempts_used - 1) : null, review, course_progress });
+});
+
+// ======================================================================
+// Routes: certificates
+// ======================================================================
+route('GET', '/api/certificates', auth, (req, res) => {
+  send(res, 200, db.prepare(`SELECT ce.*, c.title AS course_title FROM certificates ce JOIN courses c ON c.id = ce.course_id
+    WHERE ce.user_id = ? ORDER BY issued_at DESC`).all(req.user.id));
+});
+route('GET', '/api/certificates/verify/:code', (req, res, p) => {
+  const r = db.prepare(`SELECT ce.code, ce.issued_at, u.name, c.title AS course_title FROM certificates ce
+    JOIN users u ON u.id = ce.user_id JOIN courses c ON c.id = ce.course_id WHERE ce.code = ?`).get(String(p.code).toUpperCase());
+  r ? send(res, 200, r) : fail(404, 'Certificate not found');
+});
+
+// ======================================================================
+// Routes: users, enrollment assignment, reports
+// ======================================================================
+route('GET', '/api/users', roles('admin', 'instructor', 'manager'), (req, res) => {
+  const mgr = req.user.role === 'manager';
+  const rows = db.prepare(`SELECT u.id, u.name, u.email, u.role, u.department, u.job_title, u.active, u.manager_id, m.name AS manager_name, u.created_at,
+      (u.locked_until IS NOT NULL AND u.locked_until > datetime('now')) AS locked, u.locked_until
+    FROM users u LEFT JOIN users m ON m.id = u.manager_id ${mgr ? 'WHERE u.manager_id = ?' : ''} ORDER BY u.name`).all(...(mgr ? [req.user.id] : []));
+  send(res, 200, rows.map(u => ({ ...u, locked: !!u.locked, locked_until: u.locked ? isoTime(u.locked_until) : null })));
+});
+route('POST', '/api/users', roles('admin'), async (req, res) => {
+  const b = await readJson(req);
+  if (!b.name || !b.email || !b.password) fail(400, 'Name, email and password are required');
+  if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(b.email)) fail(409, 'Email already exists');
+  const id = db.prepare(`INSERT INTO users (name, email, password_hash, role, manager_id, department, job_title) VALUES (?,?,?,?,?,?,?)`)
+    .run(b.name, b.email, hashPassword(b.password), b.role || 'learner', b.manager_id || null, b.department || '', b.job_title || '').lastInsertRowid;
+  send(res, 201, publicUser(db.prepare('SELECT * FROM users WHERE id = ?').get(id)));
+});
+route('PUT', '/api/users/:id', roles('admin'), async (req, res, p) => {
+  const b = await readJson(req);
+  const u = db.prepare('SELECT * FROM users WHERE id = ?').get(p.id) || fail(404, 'User not found');
+  db.prepare(`UPDATE users SET name=?, role=?, manager_id=?, department=?, job_title=?, active=? WHERE id=?`)
+    .run(b.name ?? u.name, b.role ?? u.role, b.manager_id === undefined ? u.manager_id : (b.manager_id || null),
+      b.department ?? u.department, b.job_title ?? u.job_title, (b.active ?? u.active) ? 1 : 0, u.id);
+  if (b.password) db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(b.password), u.id);
+  send(res, 200, { ok: true });
+});
+route('POST', '/api/users/:id/unlock', roles('admin'), (req, res, p) => {
+  if (!db.prepare('UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = ?').run(p.id).changes) fail(404, 'User not found');
+  send(res, 200, { ok: true });
+});
+route('POST', '/api/users/:id/reset-link', roles('admin'), (req, res, p) => {
+  const u = db.prepare('SELECT id FROM users WHERE id = ?').get(p.id) || fail(404, 'User not found');
+  const token = crypto.randomBytes(32).toString('hex');
+  const expires = tx(() => {
+    db.prepare('DELETE FROM password_resets WHERE user_id = ? AND used_at IS NULL').run(u.id); // newest link wins
+    return db.prepare(`INSERT INTO password_resets (user_id, token_hash, created_by, expires_at)
+      VALUES (?, ?, ?, datetime('now', ?)) RETURNING expires_at`).get(u.id, sha256hex(token), req.user.id, `+${RESET_TTL_HOURS} hours`).expires_at;
+  });
+  const origin = process.env.PUBLIC_URL ? process.env.PUBLIC_URL.replace(/\/+$/, '')
+    : `${req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${req.headers.host}`;
+  send(res, 201, { url: `${origin}/#/reset/${token}`, expires_at: isoTime(expires) });
+});
+
+route('POST', '/api/enrollments', roles('admin', 'instructor', 'manager'), async (req, res) => {
+  const { user_ids = [], course_id, due_date } = await readJson(req);
+  getCourse(course_id);
+  if (req.user.role === 'manager') {
+    for (const uid of user_ids) {
+      if (!db.prepare('SELECT 1 FROM users WHERE id = ? AND manager_id = ?').get(uid, req.user.id)) fail(403, 'You can only assign your own team');
+    }
+  }
+  tx(() => {
+    const st = db.prepare(`INSERT INTO enrollments (user_id, course_id, assigned_by, due_date) VALUES (?,?,?,?)
+      ON CONFLICT(user_id, course_id) DO UPDATE SET due_date = excluded.due_date`);
+    for (const uid of user_ids) st.run(uid, course_id, req.user.id, due_date || null);
+  });
+  user_ids.forEach(uid => recomputeProgress(uid, course_id));
+  send(res, 200, { ok: true, assigned: user_ids.length });
+});
+route('DELETE', '/api/enrollments/:id', roles('admin', 'instructor'), (req, res, p) => {
+  db.prepare('DELETE FROM enrollments WHERE id = ?').run(p.id); send(res, 200, { ok: true });
+});
+
+function canSeeUser(viewer, userId) {
+  if (isStaff(viewer) || viewer.id === Number(userId)) return true;
+  return viewer.role === 'manager' && !!db.prepare('SELECT 1 FROM users WHERE id = ? AND manager_id = ?').get(userId, viewer.id);
+}
+
+/** Course report: every enrolled learner's progress, per-item status and quiz scores. */
+route('GET', '/api/reports/courses/:id', roles('admin', 'instructor', 'manager'), (req, res, p) => {
+  const course = getCourse(p.id);
+  const scope = req.user.role === 'manager' ? 'AND u.manager_id = ' + Number(req.user.id) : '';
+  const learners = db.prepare(`SELECT e.id AS enrollment_id, u.id, u.name, u.email, e.progress, e.enrolled_at, e.due_date, e.completed_at, e.last_activity_at
+    FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.course_id = ? ${scope} ORDER BY u.name`).all(course.id);
+  const { flat } = courseItems(course.id, 0);
+  const items = flat.map(i => ({ kind: i.kind, id: i.id, title: i.title, type: i.type }));
+  for (const l of learners) {
+    const mine = courseItems(course.id, l.id).flat;
+    l.items = mine.map(i => ({ completed: i.completed, score: i.kind === 'quiz' ? i.best_score : undefined,
+      watched_pct: i.kind === 'lesson' && i.watched_duration ? Math.round((i.watched_seconds / i.watched_duration) * 100) : undefined }));
+  }
+  send(res, 200, { course, items, learners });
+});
+
+/** Learner transcript: all courses, lesson progress, quiz attempts. */
+route('GET', '/api/reports/users/:id', auth, (req, res, p) => {
+  if (!canSeeUser(req.user, p.id)) fail(403, 'Forbidden');
+  const user = publicUser(db.prepare('SELECT * FROM users WHERE id = ?').get(p.id)) || fail(404, 'User not found');
+  const attempts = db.prepare(`SELECT a.id, a.score, a.passed, a.submitted_at, q.title AS quiz, c.title AS course FROM quiz_attempts a
+    JOIN quizzes q ON q.id = a.quiz_id JOIN modules m ON m.id = q.module_id JOIN courses c ON c.id = m.course_id
+    WHERE a.user_id = ? AND a.submitted_at IS NOT NULL ORDER BY a.submitted_at DESC`).all(user.id);
+  const courses = db.prepare(`SELECT c.id, c.title, e.id AS enrollment_id, e.progress, e.due_date, e.completed_at, e.last_activity_at FROM enrollments e
+    JOIN courses c ON c.id = e.course_id WHERE e.user_id = ?`).all(user.id);
+  send(res, 200, { user, summary: learningSummary(user.id), courses, attempts });
+});
+
+// ======================================================================
+// Routes: performance appraisals (linked to learning data)
+// ======================================================================
+const canManageAppraisal = (u, a) => u.role === 'admin' || a.reviewer_id === u.id;
+/** Employees don't see the manager's draft (ratings, comments, goals, overall) until the review is completed. */
+const MANAGER_DRAFT_FIELDS = ['manager_ratings', 'manager_comments', 'goals', 'overall_rating'];
+function hideManagerDraft(u, a) {
+  if (a.employee_id === u.id && !canManageAppraisal(u, a) && !['completed', 'acknowledged'].includes(a.status)) {
+    for (const k of MANAGER_DRAFT_FIELDS) if (k in a) a[k] = null;
+  }
+  return a;
+}
+function loadAppraisal(id) {
+  const a = db.prepare(`SELECT a.*, e.name AS employee_name, e.job_title, r.name AS reviewer_name FROM appraisals a
+    JOIN users e ON e.id = a.employee_id LEFT JOIN users r ON r.id = a.reviewer_id WHERE a.id = ?`).get(id);
+  if (!a) fail(404, 'Appraisal not found');
+  for (const k of ['self_ratings', 'manager_ratings', 'learning_snapshot']) a[k] = parse(a[k], null);
+  return a;
+}
+route('GET', '/api/competencies', auth, (req, res) => send(res, 200, db.prepare('SELECT * FROM competencies ORDER BY id').all()));
+route('POST', '/api/competencies', roles('admin'), async (req, res) => {
+  const b = await readJson(req); if (!b.name) fail(400, 'Name required');
+  send(res, 201, { id: db.prepare('INSERT INTO competencies (name, description) VALUES (?,?)').run(b.name, b.description || '').lastInsertRowid });
+});
+route('GET', '/api/appraisals', auth, (req, res) => {
+  const u = req.user;
+  const where = u.role === 'admin' ? '' : 'WHERE a.employee_id = ? OR a.reviewer_id = ?';
+  const args = u.role === 'admin' ? [] : [u.id, u.id];
+  send(res, 200, db.prepare(`SELECT a.id, a.period, a.status, a.overall_rating, a.updated_at, a.employee_id, a.reviewer_id,
+      e.name AS employee_name, r.name AS reviewer_name FROM appraisals a JOIN users e ON e.id = a.employee_id
+      LEFT JOIN users r ON r.id = a.reviewer_id ${where} ORDER BY a.updated_at DESC`).all(...args).map(a => hideManagerDraft(u, a)));
+});
+route('POST', '/api/appraisals', roles('admin', 'manager'), async (req, res) => {
+  const { employee_id, period, reviewer_id } = await readJson(req);
+  if (!employee_id || !period) fail(400, 'Employee and period required');
+  if (req.user.role === 'manager' && !canSeeUser(req.user, employee_id)) fail(403, 'Not your direct report');
+  const id = db.prepare(`INSERT INTO appraisals (employee_id, reviewer_id, period) VALUES (?,?,?)`)
+    .run(employee_id, req.user.role === 'admin' ? (reviewer_id || req.user.id) : req.user.id, period).lastInsertRowid;
+  send(res, 201, loadAppraisal(id));
+});
+route('GET', '/api/appraisals/:id', auth, (req, res, p) => {
+  const a = loadAppraisal(p.id);
+  if (a.employee_id !== req.user.id && !canManageAppraisal(req.user, a)) fail(403, 'Forbidden');
+  hideManagerDraft(req.user, a);
+  send(res, 200, { ...a, live_learning: learningSummary(a.employee_id) });
+});
+/** Workflow: self_review → (employee submits) → manager_review → (manager completes) → completed → (employee acks) → acknowledged */
+route('PUT', '/api/appraisals/:id', auth, async (req, res, p) => {
+  const a = loadAppraisal(p.id); const b = await readJson(req); const u = req.user;
+  const isEmployee = a.employee_id === u.id, isReviewer = canManageAppraisal(u, a);
+  if (!isEmployee && !isReviewer) fail(403, 'Forbidden');
+  const clamp = (r) => r && Object.fromEntries(Object.entries(r).map(([k, v]) => [k, Math.max(1, Math.min(5, Number(v) || 1))]));
+  if (isEmployee && a.status === 'self_review') {
+    db.prepare(`UPDATE appraisals SET self_ratings = ?, self_comments = ?, status = ?, updated_at = datetime('now') WHERE id = ?`)
+      .run(JSON.stringify(clamp(b.self_ratings) || a.self_ratings || {}), b.self_comments ?? a.self_comments, b.submit ? 'manager_review' : 'self_review', a.id);
+  } else if (isReviewer && ['self_review', 'manager_review'].includes(a.status)) {
+    const ratings = clamp(b.manager_ratings) || a.manager_ratings || {};
+    const vals = Object.values(ratings);
+    const overall = vals.length ? Math.round((vals.reduce((s, v) => s + v, 0) / vals.length) * 10) / 10 : null;
+    db.prepare(`UPDATE appraisals SET manager_ratings = ?, manager_comments = ?, goals = ?, overall_rating = ?, status = ?,
+        learning_snapshot = ?, updated_at = datetime('now') WHERE id = ?`)
+      .run(JSON.stringify(ratings), b.manager_comments ?? a.manager_comments, b.goals ?? a.goals, overall,
+        b.complete ? 'completed' : a.status, b.complete ? JSON.stringify(learningSummary(a.employee_id)) : null, a.id);
+  } else if (isEmployee && a.status === 'completed' && b.acknowledge) {
+    db.prepare(`UPDATE appraisals SET status = 'acknowledged', updated_at = datetime('now') WHERE id = ?`).run(a.id);
+  } else fail(400, `Nothing you can change while status is "${a.status}"`);
+  send(res, 200, hideManagerDraft(u, loadAppraisal(a.id)));
+});
+
+// ======================================================================
+// Routes: file upload (videos, PDFs, images)
+// ======================================================================
+const ALLOWED_EXT = new Set(['.mp4', '.webm', '.ogg', '.mov', '.m4v', '.pdf', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.vtt']);
+route('POST', '/api/uploads', roles(...STAFF), async (req, res) => {
+  const original = decodeURIComponent(String(req.headers['x-filename'] || 'file'));
+  const ext = path.extname(original).toLowerCase();
+  if (!ALLOWED_EXT.has(ext)) fail(400, 'File type not allowed');
+  const name = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}${ext}`;
+  const dest = path.join(UPLOADS, name);
+  const out = fs.createWriteStream(dest); let size = 0;
+  try {
+    for await (const chunk of req) {
+      size += chunk.length;
+      if (size > MAX_UPLOAD) fail(413, 'File too large');
+      if (!out.write(chunk)) await new Promise(r => out.once('drain', r));
+    }
+    await new Promise((r, j) => out.end(e => e ? j(e) : r()));
+  } catch (e) { out.destroy(); fs.rmSync(dest, { force: true }); throw e; }
+  send(res, 201, { url: `/uploads/${name}`, size, name: original });
+});
+
+// ======================================================================
+// Static files (with HTTP Range support so videos can seek)
+// ======================================================================
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif', '.webp': 'image/webp', '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.ogg': 'video/ogg',
+  '.mov': 'video/quicktime', '.pdf': 'application/pdf', '.vtt': 'text/vtt', '.ico': 'image/x-icon' };
+
+function serveStatic(req, res, pathname) {
+  let base = PUBLIC, rel = pathname;
+  if (pathname.startsWith('/uploads/')) { base = UPLOADS; rel = pathname.slice('/uploads'.length); }
+  let file = path.join(base, path.normalize(decodeURIComponent(rel)).replace(/^(\.\.[/\\])+/, ''));
+  if (!file.startsWith(base)) { res.writeHead(403); return res.end(); }
+  if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+    if (base === UPLOADS) { res.writeHead(404); return res.end('Not found'); }
+    file = path.join(PUBLIC, 'index.html'); // SPA fallback
+  }
+  const stat = fs.statSync(file);
+  const type = MIME[path.extname(file).toLowerCase()] || 'application/octet-stream';
+  const range = req.headers.range;
+  if (range) {
+    const m = /bytes=(\d*)-(\d*)/.exec(range);
+    let start = m && m[1] ? parseInt(m[1], 10) : 0;
+    let end = m && m[2] ? parseInt(m[2], 10) : stat.size - 1;
+    if (m && !m[1] && m[2]) { start = stat.size - parseInt(m[2], 10); end = stat.size - 1; }
+    if (start >= stat.size || end >= stat.size || start > end) {
+      res.writeHead(416, { 'Content-Range': `bytes */${stat.size}` }); return res.end();
+    }
+    res.writeHead(206, { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${end}/${stat.size}`, 'Content-Length': end - start + 1 });
+    return fs.createReadStream(file, { start, end }).pipe(res);
+  }
+  res.writeHead(200, { 'Content-Type': type, 'Content-Length': stat.size, 'Accept-Ranges': 'bytes',
+    'Cache-Control': type.startsWith('text/html') ? 'no-cache' : 'public, max-age=300' });
+  if (req.method === 'HEAD') return res.end();
+  fs.createReadStream(file).pipe(res);
+}
+
+// ======================================================================
+// Server
+// ======================================================================
+export const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+  try {
+    if (url.pathname.startsWith('/api/')) {
+      for (const r of routes) {
+        if (r.method !== req.method) continue;
+        const m = r.re.exec(url.pathname);
+        if (!m) continue;
+        const params = Object.fromEntries(r.keys.map((k, i) => [k, decodeURIComponent(m[i + 1])]));
+        req.query = Object.fromEntries(url.searchParams);
+        for (const h of r.handlers) { await h(req, res, params); if (res.writableEnded) return; }
+        return;
+      }
+      fail(404, 'API route not found');
+    }
+    if (req.method !== 'GET' && req.method !== 'HEAD') fail(405, 'Method not allowed');
+    serveStatic(req, res, url.pathname);
+  } catch (e) {
+    if (!(e instanceof HttpError)) console.error(e);
+    if (!res.headersSent) send(res, e.status || 500, { error: e.status ? e.message : 'Internal server error' });
+    else res.end();
+  }
+});
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  server.listen(PORT, () => console.log(`LMS running at http://localhost:${PORT}`));
+}
