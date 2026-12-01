@@ -182,7 +182,7 @@ const isoTime = (t) => (t == null ? null : new Date(sqlTime(t)).toISOString());
 route('POST', '/api/auth/login', async (req, res) => {
   const { email, password } = await readJson(req);
   const u = db.prepare(`SELECT *, (locked_until IS NOT NULL AND locked_until > datetime('now')) AS is_locked
-    FROM users WHERE email = ? AND active = 1`).get(String(email || ''));
+    FROM users WHERE email = ? AND active = 1`).get(typeof email === 'string' ? email.trim() : ''); // NOCASE column: any letter case
   if (!u) fail(401, 'Invalid email or password');
   if (u.is_locked) {
     // Locked: do not verify the password, count the attempt or extend the lock.
@@ -207,7 +207,30 @@ function findReset(token) {
   if (!TOKEN_RE.test(token)) return undefined;
   return db.prepare(`SELECT * FROM password_resets WHERE token_hash = ? AND used_at IS NULL AND expires_at > datetime('now')`).get(sha256hex(token));
 }
-const emailHint = (email) => { const at = email.lastIndexOf('@'); return `${email[0]}\u2022\u2022\u2022${email.slice(at)}`; };
+const emailHint = (email) => {
+  const at = email.lastIndexOf('@');
+  return at < 1 ? '\u2022\u2022\u2022' : `${email[0]}\u2022\u2022\u2022${email.slice(at)}`; // legacy rows without a local part or '@'
+};
+
+// LMS-10: email rule. Normalise on write only; users.email is COLLATE NOCASE, so lookups are already case-insensitive.
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const INVALID_EMAIL = 'Enter a valid email address';
+/** Absent, falsy or blank after trimming: keeps the route's existing "required" message. */
+const missingEmail = (v) => !v || (typeof v === 'string' && !v.trim());
+/** Trimmed, ASCII-lower-cased address (same folding as NOCASE), or fail(400). Call after the "required" check. */
+function normEmail(v) {
+  if (typeof v !== 'string') fail(400, INVALID_EMAIL);
+  const e = v.trim().replace(/[A-Z]+/g, s => s.toLowerCase());
+  if (e.length > 254 || !EMAIL_RE.test(e)) fail(400, INVALID_EMAIL);
+  return e;
+}
+/** Run a users INSERT; a UNIQUE(email) violation (a concurrent duplicate) becomes 409 instead of 500. */
+function insertUser(conflictMsg, insert) {
+  try { return insert(); } catch (e) {
+    if (e.errcode === 2067 && /users\.email/.test(e.message)) fail(409, conflictMsg); // SQLITE_CONSTRAINT_UNIQUE
+    throw e;
+  }
+}
 
 route('POST', '/api/auth/reset/check', async (req, res) => {
   const { token } = await readJson(req);
@@ -227,11 +250,12 @@ route('POST', '/api/auth/reset', async (req, res) => {
   send(res, 200, { ok: true });
 });
 route('POST', '/api/auth/register', async (req, res) => {
-  const { name, email, password } = await readJson(req);
-  if (!name || !email || !password || String(password).length < 6) fail(400, 'Name, email and a password of 6+ characters are required');
+  const { name, email: rawEmail, password } = await readJson(req);
+  if (!name || missingEmail(rawEmail) || !password || String(password).length < 6) fail(400, 'Name, email and a password of 6+ characters are required');
+  const email = normEmail(rawEmail);
   if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(email)) fail(409, 'Email already registered');
-  const id = db.prepare(`INSERT INTO users (name, email, password_hash, role) VALUES (?,?,?, 'learner')`)
-    .run(name, email, hashPassword(password)).lastInsertRowid;
+  const id = insertUser('Email already registered', () => db.prepare(`INSERT INTO users (name, email, password_hash, role) VALUES (?,?,?, 'learner')`)
+    .run(name, email, hashPassword(password)).lastInsertRowid);
   const u = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
   send(res, 201, { token: createSession(id), user: publicUser(u) });
 });
@@ -517,10 +541,11 @@ route('GET', '/api/users', roles('admin', 'instructor', 'manager'), (req, res) =
 });
 route('POST', '/api/users', roles('admin'), async (req, res) => {
   const b = await readJson(req);
-  if (!b.name || !b.email || !b.password) fail(400, 'Name, email and password are required');
-  if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(b.email)) fail(409, 'Email already exists');
-  const id = db.prepare(`INSERT INTO users (name, email, password_hash, role, manager_id, department, job_title) VALUES (?,?,?,?,?,?,?)`)
-    .run(b.name, b.email, hashPassword(b.password), b.role || 'learner', b.manager_id || null, b.department || '', b.job_title || '').lastInsertRowid;
+  if (!b.name || missingEmail(b.email) || !b.password) fail(400, 'Name, email and password are required');
+  const email = normEmail(b.email);
+  if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(email)) fail(409, 'Email already exists');
+  const id = insertUser('Email already exists', () => db.prepare(`INSERT INTO users (name, email, password_hash, role, manager_id, department, job_title) VALUES (?,?,?,?,?,?,?)`)
+    .run(b.name, email, hashPassword(b.password), b.role || 'learner', b.manager_id || null, b.department || '', b.job_title || '').lastInsertRowid);
   send(res, 201, publicUser(db.prepare('SELECT * FROM users WHERE id = ?').get(id)));
 });
 route('PUT', '/api/users/:id', roles('admin'), async (req, res, p) => {
@@ -559,8 +584,19 @@ route('POST', '/api/users/:id/reset-link', roles('admin'), (req, res, p) => {
   send(res, 201, { url: `${origin}/#/reset/${token}`, expires_at: isoTime(expires) });
 });
 
+// LMS-11: a real calendar date in exactly YYYY-MM-DD. The round-trip rejects 2026-02-30; typeof rejects numbers, booleans, arrays, objects.
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const isIsoDate = (s) => {
+  if (typeof s !== 'string' || !DATE_RE.test(s)) return false;
+  const d = new Date(s + 'T00:00:00Z');
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+};
+
 route('POST', '/api/enrollments', roles('admin', 'instructor', 'manager'), async (req, res) => {
   const { user_ids = [], course_id, due_date } = await readJson(req);
+  // Validate before any lookup or write, so a bad date changes nothing (past dates are allowed).
+  const due = due_date === undefined || due_date === null || due_date === '' ? null : due_date;
+  if (due !== null && !isIsoDate(due)) fail(400, 'Due date must be a valid date (YYYY-MM-DD)');
   getCourse(course_id);
   if (req.user.role === 'manager') {
     for (const uid of user_ids) {
@@ -570,7 +606,7 @@ route('POST', '/api/enrollments', roles('admin', 'instructor', 'manager'), async
   tx(() => {
     const st = db.prepare(`INSERT INTO enrollments (user_id, course_id, assigned_by, due_date) VALUES (?,?,?,?)
       ON CONFLICT(user_id, course_id) DO UPDATE SET due_date = excluded.due_date`);
-    for (const uid of user_ids) st.run(uid, course_id, req.user.id, due_date || null);
+    for (const uid of user_ids) st.run(uid, course_id, req.user.id, due);
   });
   user_ids.forEach(uid => recomputeProgress(uid, course_id));
   send(res, 200, { ok: true, assigned: user_ids.length });
