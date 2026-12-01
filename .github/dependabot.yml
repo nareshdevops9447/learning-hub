@@ -1,0 +1,25 @@
+# LMS-12: weekly dependency updates. Dependabot reads this file from the default
+# branch only, so it takes effect once merged to main. Guarded by test/ci-config.test.js.
+version: 2
+updates:
+  # Base image in Dockerfile (node:<22.x>-alpine). Stay on the Node 22 line: moving
+  # the app to a new Node major is a product decision, not an automatic bump.
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    ignore:
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
+
+  # The only devDependency: playwright (ADR-0001). No runtime dependencies exist.
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+
+  # Actions in .github/workflows/ci.yml (LMS-15 keeps them on node24 majors).
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"

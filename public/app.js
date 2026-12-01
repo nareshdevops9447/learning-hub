@@ -6,6 +6,25 @@ const fmtDate = (d) => d ? new Date(String(d).includes('T') ? d : String(d).repl
 const fmtTime = (s) => { s = Math.round(s || 0); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const today = () => new Date().toISOString().slice(0, 10);
 
+/** Same rule as the server (LMS-10): trimmed, at most 254 chars, one @, a dot in the domain, no spaces. */
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const validEmail = (v) => v.length <= 254 && EMAIL_RE.test(v);
+
+/** Add or remove one id in an input's aria-describedby, keeping any others (error ids stay first). */
+function describedBy(input, id, on) {
+  const ids = (input.getAttribute('aria-describedby') || '').split(/\s+/).filter(x => x && x !== id);
+  if (on) id.endsWith('Err') ? ids.unshift(id) : ids.push(id);
+  if (ids.length) input.setAttribute('aria-describedby', ids.join(' ')); else input.removeAttribute('aria-describedby');
+}
+
+/** Inline field error (LMS-7 pattern, shared by LMS-10/11). Text only: msg is set with textContent, never as HTML. */
+function setFieldError(input, errId, msg) {
+  const el = document.getElementById(errId);
+  if (el) el.textContent = msg || '';
+  if (msg) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid');
+  describedBy(input, errId, !!msg);
+}
+
 // ---------------------------------------------------------------- state & API
 const state = { token: localStorage.getItem('lms_token'), user: null, cleanup: [] };
 
@@ -260,9 +279,9 @@ function renderLogin(mode = 'login') {
     <h1>${reg ? 'Create account' : 'Sign in'}</h1>
     <p class="muted">${reg ? 'Join as a learner.' : 'Track your courses, assessments and appraisals.'}</p>
     <div id="err" role="alert" aria-live="assertive"></div>
-    <form id="authForm">
+    <form id="authForm"${reg ? ' novalidate' : ''}>
       ${reg ? '<div class="field"><label for="authName">Full name</label><input id="authName" name="name" required autocomplete="name"></div>' : ''}
-      <div class="field"><label for="authEmail">Email</label><input id="authEmail" name="email" type="email" required autocomplete="username" ${reg ? '' : 'autofocus'}></div>
+      <div class="field"><label for="authEmail">Email</label><input id="authEmail" name="email" type="email" required autocomplete="username" autocapitalize="none" spellcheck="false" ${reg ? '' : 'autofocus'}>${reg ? '<div class="field-error" id="authEmailErr"></div>' : ''}</div>
       <div class="field"><label for="authPw">Password</label><input id="authPw" name="password" type="password" required autocomplete="${reg ? 'new-password' : 'current-password'}"></div>
       <button class="btn primary" id="authBtn" style="width:100%;justify-content:center">${reg ? 'Create account' : 'Sign in'}</button>
     </form>
@@ -274,10 +293,19 @@ function renderLogin(mode = 'login') {
   </div></div>`;
   $('#switch').onclick = (e) => { e.preventDefault(); renderLogin(reg ? 'login' : 'register'); };
   $$('.demo-accounts button').forEach(b => b.onclick = () => { $('[name=email]').value = b.dataset.e; $('[name=password]').value = b.dataset.p; });
+  const emailIn = $('#authEmail');
+  const emailErr = (msg) => { $('#err').innerHTML = ''; setFieldError(emailIn, 'authEmailErr', msg); emailIn.focus(); };
+  if (reg) emailIn.addEventListener('input', () => setFieldError(emailIn, 'authEmailErr', ''));
   $('#authForm').onsubmit = async (e) => {
     e.preventDefault();
     const body = Object.fromEntries(new FormData(e.target));
     const btn = $('#authBtn'), label = btn.textContent, pw = $('[name=password]');
+    if (reg) {
+      // LMS-10: client check first (no API call). Empty falls through to the server's "required" message.
+      const v = String(body.email || '').trim();
+      if (v && !validEmail(v)) return emailErr('Enter a valid email address');
+      setFieldError(emailIn, 'authEmailErr', '');
+    }
     btn.disabled = true; btn.textContent = reg ? 'Creating account…' : 'Signing in…';
     $('#err').innerHTML = '';
     try {
@@ -286,7 +314,10 @@ function renderLogin(mode = 'login') {
       if (!location.hash || location.hash === '#/login' || location.hash.startsWith('#/reset/')) location.hash = '/dashboard'; else router();
     } catch (err) {
       btn.disabled = false; btn.textContent = label;
-      if (reg) { $('#err').innerHTML = `<div class="alert bad">${esc(err.message)}</div>`; return; }
+      if (reg) {
+        if (err.status === 409 || (err.status === 400 && /valid email/i.test(err.message))) return emailErr(err.message);
+        $('#err').innerHTML = `<div class="alert bad">${esc(err.message)}</div>`; return;
+      }
       if (err.status === 423) {
         const until = Date.parse(err.data?.locked_until ?? '');
         const n = Number.isFinite(until) ? Math.max(1, Math.ceil((until - Date.now()) / 60000)) : null;
@@ -751,9 +782,11 @@ on('/reports/:id', async (view, id) => {
     </div>
     <details class="card" style="margin-bottom:1rem"><summary><strong>Assign learners</strong></summary>
       <form id="assignForm" style="margin-top:.8rem"><div class="form-grid">
-        <div class="field"><label>Learners</label><select name="users" multiple size="5">${users.filter(u => !enrolledIds.has(u.id) && u.active).map(u => `<option value="${u.id}">${esc(u.name)} (${esc(u.role)})</option>`).join('')}</select></div>
-        <div class="field"><label>Due date (optional)</label><input type="date" name="due_date"></div>
-      </div><button class="btn primary">Assign course</button></form></details>
+        <div class="field"><label for="assignUsers">Learners</label><select id="assignUsers" name="users" multiple size="5">${users.filter(u => !enrolledIds.has(u.id) && u.active).map(u => `<option value="${u.id}">${esc(u.name)} (${esc(u.role)})</option>`).join('')}</select></div>
+        <div class="field"><label for="assignDue">Due date (optional)</label><input id="assignDue" type="date" name="due_date">
+          <div class="field-error" id="assignDueErr"></div>
+          <div class="field-hint" id="assignDueHint"></div></div>
+      </div><button class="btn primary" id="assignBtn">Assign course</button></form></details>
     <div class="card table-wrap"><table>
       <thead><tr><th>Learner</th><th style="min-width:140px">Progress</th>${r.items.map((it, i) => `<th title="${esc(it.title)}">${it.kind === 'quiz' ? 'Q' : 'L'}${i + 1}</th>`).join('')}<th>Due</th><th>Last active</th></tr></thead>
       <tbody>${r.learners.map(l => `<tr><td><a href="#/people/${l.id}">${esc(l.name)}</a></td>
@@ -768,12 +801,29 @@ on('/reports/:id', async (view, id) => {
       </tbody></table></div>
     <p class="small muted">L = lesson (✓ complete, • partially watched) · Q = assessment best score. Hover a cell for details.</p>`;
   $('#csvBtn').onclick = csv;
+  // LMS-11: non-blocking past-date hint (UTC today(), same as the overdue badges) and inline 400 error.
+  const due = $('#assignDue'), dueHint = $('#assignDueHint'), assignBtn = $('#assignBtn');
+  const onDue = () => {
+    setFieldError(due, 'assignDueErr', '');
+    const past = /^\d{4}-\d{2}-\d{2}$/.test(due.value) && due.value < today();
+    dueHint.textContent = past ? 'This date is in the past, so the course will show as overdue straight away.' : '';
+    describedBy(due, 'assignDueHint', past);
+  };
+  due.addEventListener('input', onDue); due.addEventListener('change', onDue);
   $('#assignForm').onsubmit = async (e) => {
     e.preventDefault();
     const user_ids = [...e.target.users.selectedOptions].map(o => Number(o.value));
     if (!user_ids.length) return toast('Select at least one learner');
-    await api('/api/enrollments', { method: 'POST', body: { user_ids, course_id: Number(id), due_date: e.target.due_date.value || null } });
-    toast(`Assigned to ${user_ids.length} learner(s)`); router();
+    setFieldError(due, 'assignDueErr', '');
+    assignBtn.disabled = true; assignBtn.textContent = 'Assigning…';
+    try {
+      await api('/api/enrollments', { method: 'POST', body: { user_ids, course_id: Number(id), due_date: due.value || null } });
+    } catch (err) {
+      assignBtn.disabled = false; assignBtn.textContent = 'Assign course';
+      if (err.status === 400 && /due date/i.test(err.message)) { setFieldError(due, 'assignDueErr', err.message); return due.focus(); }
+      return toast(err.message);
+    }
+    toast(`Assigned to ${user_ids.length} ${user_ids.length === 1 ? 'learner' : 'learners'}`); router();
   };
 });
 
@@ -792,9 +842,9 @@ on('/people', async (view) => {
         <button class="btn sm" data-reset="${u.id}" aria-label="Create reset link for ${esc(u.name)}">Create reset link</button>
         ${u.locked ? `<button class="btn sm" data-unlock="${u.id}" aria-label="Unlock ${esc(u.name)}${lockUntil(u.locked_until) ? ` (locked until ${esc(lockUntil(u.locked_until))})` : ''}">Unlock</button>` : ''}</div></td>` : ''}</tr>`).join('')}</tbody></table></div>`;
   const form = (u = {}) => {
-    $('#userForm').innerHTML = `<form class="card" id="uf" style="margin-bottom:1rem"><h3>${u.id ? 'Edit user' : 'New user'}</h3><div class="form-grid">
+    $('#userForm').innerHTML = `<form class="card" id="uf" style="margin-bottom:1rem"${u.id ? '' : ' novalidate'}><h3>${u.id ? 'Edit user' : 'New user'}</h3><div class="form-grid">
       <div class="field"><label for="ufName">Name</label><input id="ufName" name="name" required value="${esc(u.name || '')}"></div>
-      <div class="field"><label for="ufEmail">Email</label><input id="ufEmail" name="email" type="email" required value="${esc(u.email || '')}" ${u.id ? 'disabled' : ''}></div>
+      <div class="field"><label for="ufEmail">Email</label><input id="ufEmail" name="email" type="email" required autocapitalize="none" spellcheck="false" value="${esc(u.email || '')}" ${u.id ? 'disabled' : ''}>${u.id ? '' : '<div class="field-error" id="ufEmailErr"></div>'}</div>
       <div class="field"><label for="ufPw">${u.id ? 'New password (optional)' : 'Password'}</label><input id="ufPw" name="password" autocomplete="new-password" type="password" ${u.id ? '' : 'required'}></div>
       <div class="field"><label for="ufRole">Role</label><select id="ufRole" name="role">${['learner', 'manager', 'instructor', 'admin'].map(r => `<option ${u.role === r ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
       <div class="field"><label for="ufMgr">Manager</label><select id="ufMgr" name="manager_id"><option value="">—</option>${managers.filter(m => m.id !== u.id).map(m => `<option value="${m.id}" ${u.manager_id === m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></div>
@@ -803,13 +853,25 @@ on('/people', async (view) => {
       ${u.id ? `<div class="field"><span aria-hidden="true" style="display:block;font-size:.85rem;margin-bottom:.25rem">&nbsp;</span><label class="check"><input type="checkbox" name="active" ${u.active ? 'checked' : ''}> Active</label></div>` : ''}
     </div><div class="row"><button class="btn primary">Save</button><button type="button" class="btn" id="cancelU">Cancel</button></div></form>`;
     $('#cancelU').onclick = () => { $('#userForm').innerHTML = ''; };
+    const emailIn = $('#ufEmail');
+    const emailErr = (msg) => { setFieldError(emailIn, 'ufEmailErr', msg); emailIn.focus(); };
+    if (!u.id) emailIn.addEventListener('input', () => setFieldError(emailIn, 'ufEmailErr', ''));
     $('#uf').onsubmit = async (e) => {
       e.preventDefault();
       const b = Object.fromEntries(new FormData(e.target));
       b.manager_id = b.manager_id ? Number(b.manager_id) : null;
       if (u.id) { b.active = !!e.target.active.checked; if (!b.password) delete b.password; }
+      else {
+        // LMS-10: client check first (no API call). Empty falls through to the server's "required" message.
+        const v = String(b.email || '').trim();
+        if (v && !validEmail(v)) return emailErr('Enter a valid email address');
+        setFieldError(emailIn, 'ufEmailErr', '');
+      }
       try { await api(u.id ? `/api/users/${u.id}` : '/api/users', { method: u.id ? 'PUT' : 'POST', body: b }); toast('Saved'); router(); }
-      catch (err) { toast(err.message); }
+      catch (err) {
+        if (!u.id && (err.status === 409 || (err.status === 400 && /valid email/i.test(err.message)))) return emailErr(err.message);
+        toast(err.message);
+      }
     };
   };
   const ab = $('#addBtn'); if (ab) ab.onclick = () => form();
@@ -1147,11 +1209,7 @@ on('/reset/:token', async (view, token) => {
       </form>
       <p class="small"><a href="#/dashboard">Back to sign in</a></p>`);
     const f = $('#resetForm', view), pw = f.password, pw2 = f.password2, btn = $('#setPw', view);
-    const setErr = (input, id, msg) => {
-      $('#' + id, view).textContent = msg || '';
-      if (msg) { input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', id); }
-      else { input.removeAttribute('aria-invalid'); input.removeAttribute('aria-describedby'); }
-    };
+    const setErr = setFieldError;
     pw.addEventListener('input', () => setErr(pw, 'pwErr', ''));
     pw2.addEventListener('input', () => setErr(pw2, 'pw2Err', ''));
     pw.focus();

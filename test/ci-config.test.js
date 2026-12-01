@@ -1,0 +1,121 @@
+// LMS-15 AC2: guard the GitHub Actions pins in .github/workflows/ci.yml.
+// LMS-12 AC5: guard dependabot.yml, package.json, package-lock.json, ci.yml and Dockerfile.
+// Run: npm test
+// Plain-text parsing only (no YAML library: zero dependencies).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const read = rel => fs.readFileSync(path.join(root, rel), 'utf8');
+const ciYml = read('.github/workflows/ci.yml');
+
+// Minimum major whose action.yml declares `runs.using: node24`
+// (source: raw.githubusercontent.com/actions/<name>/<tag>/action.yml, checked 2026-12-01).
+const MIN_MAJOR = {
+  'actions/checkout': 5,
+  'actions/setup-node': 5,
+  'actions/upload-artifact': 6,
+  'actions/cache': 5,
+};
+
+// Every `uses:` line, ignoring comment lines.
+const usesLines = ciYml.split('\n')
+  .map((line, i) => ({ line, n: i + 1 }))
+  .filter(({ line }) => /^\s*(-\s*)?uses:/.test(line));
+
+test('LMS-15 AC2: ci.yml has uses: lines to check', () => {
+  assert.ok(usesLines.length >= 3, `expected at least 3 uses: lines, found ${usesLines.length}`);
+});
+
+test('LMS-15 AC2: every action is on the allow-list and at or above its node24 minimum major', () => {
+  const problems = [];
+  for (const { line, n } of usesLines) {
+    const m = line.match(/uses:\s*([\w.-]+\/[\w.-]+)@v(\d+)\s*(#.*)?$/);
+    if (!m) { problems.push(`line ${n}: not in the form owner/name@vN: ${line.trim()}`); continue; }
+    const [, action, major] = m;
+    if (!(action in MIN_MAJOR)) { problems.push(`line ${n}: ${action} is not on the allow-list`); continue; }
+    if (Number(major) < MIN_MAJOR[action]) {
+      problems.push(`line ${n}: ${action}@v${major} is below the node24 minimum v${MIN_MAJOR[action]}`);
+    }
+  }
+  assert.deepEqual(problems, []);
+});
+
+// ---------------------------------------------------------------- LMS-12 (AC5)
+const code = text => text.split('\n').filter(l => !/^\s*#/.test(l)).join('\n'); // drop comment lines
+const pkg = JSON.parse(read('package.json'));
+const lock = JSON.parse(read('package-lock.json'));
+const dependabot = code(read('.github/dependabot.yml'));
+const dockerfile = code(read('Dockerfile'));
+
+// Split ci.yml into job blocks: two-space-indented keys under `jobs:`.
+function jobBlocks(yml) {
+  const lines = code(yml).split('\n');
+  const start = lines.findIndex(l => /^jobs:\s*$/.test(l));
+  const jobs = {};
+  let cur = null;
+  for (const l of lines.slice(start + 1)) {
+    if (/^\S/.test(l)) break; // next top-level key
+    const m = l.match(/^  ([\w-]+):\s*$/);
+    if (m) { cur = m[1]; jobs[cur] = []; continue; }
+    if (cur) jobs[cur].push(l);
+  }
+  return Object.fromEntries(Object.entries(jobs).map(([k, v]) => [k, v.join('\n')]));
+}
+
+test('LMS-12 AC1: dependabot.yml v2 has docker, npm and github-actions, each at "/" and weekly', () => {
+  assert.match(dependabot, /^version:\s*2\s*$/m);
+  const entries = dependabot.split(/^\s*-\s*package-ecosystem:/m).slice(1);
+  const ecosystems = entries.map(e => e.match(/^\s*"?([\w-]+)"?/)[1]).sort();
+  assert.deepEqual(ecosystems, ['docker', 'github-actions', 'npm']);
+  for (const e of entries) {
+    assert.match(e, /^\s*directory:\s*"?\/"?\s*$/m, `directory "/" missing in: ${e.trim().split('\n')[0]}`);
+    assert.match(e, /^\s*interval:\s*"?weekly"?\s*$/m, `weekly interval missing in: ${e.trim().split('\n')[0]}`);
+  }
+});
+
+test('LMS-12 AC2: the docker entry ignores semver-major updates of the node image', () => {
+  const docker = dependabot.split(/^\s*-\s*package-ecosystem:/m).find(e => /^\s*"?docker"?\s*$/m.test(e.split('\n')[0]));
+  assert.ok(docker, 'docker entry missing');
+  assert.match(docker, /^\s*ignore:\s*$/m);
+  assert.match(docker, /-\s*dependency-name:\s*"?node"?\s*$/m);
+  assert.match(docker, /update-types:\s*\[\s*"version-update:semver-major"\s*\]/);
+  assert.match(read('Dockerfile'), /^FROM node:22\.[\w.-]+$/m, 'Dockerfile base image is expected on the node 22 line');
+});
+
+test('LMS-12 AC3: no runtime dependencies; playwright is the only, exact-pinned devDependency; lockfile root matches', () => {
+  assert.ok(pkg.dependencies === undefined || Object.keys(pkg.dependencies).length === 0, 'package.json has dependencies');
+  assert.deepEqual(Object.keys(pkg.devDependencies), ['playwright']);
+  const pin = pkg.devDependencies.playwright;
+  assert.match(pin, /^\d+\.\d+\.\d+$/, `playwright must be pinned exactly, got ${pin}`);
+  assert.equal(lock.lockfileVersion, 3);
+  const rootPkg = lock.packages[''];
+  assert.ok(rootPkg.dependencies === undefined || Object.keys(rootPkg.dependencies).length === 0, 'lockfile root has dependencies');
+  assert.deepEqual(rootPkg.devDependencies, { playwright: pin });
+  assert.equal(lock.packages['node_modules/playwright']?.version, pin, 'locked playwright differs from the pin');
+  for (const [k, v] of Object.entries(lock.packages)) if (k) assert.equal(v.dev, true, `${k} is not dev-only`);
+});
+
+test('LMS-12 AC4: only the e2e job installs, with npm ci; Dockerfile installs nothing and never copies the lockfile', () => {
+  const jobs = jobBlocks(ciYml);
+  assert.deepEqual(Object.keys(jobs).sort(), ['docker', 'e2e', 'test']);
+  assert.match(jobs.e2e, /^\s*-?\s*run:\s*npm ci\b/m, 'e2e job must run npm ci');
+  assert.doesNotMatch(code(ciYml), /\bnpm\s+(install|i)\b/, 'ci.yml must not run npm install');
+  for (const name of ['test', 'docker']) {
+    assert.doesNotMatch(jobs[name], /\bnpm (ci|install|i)\b/, `${name} job must install nothing`);
+  }
+  assert.doesNotMatch(dockerfile, /\bnpm\s+(install|ci|i)\b/, 'Dockerfile must not run npm install/ci');
+  assert.doesNotMatch(dockerfile, /package-lock\.json/, 'Dockerfile must not copy package-lock.json');
+});
+
+test('LMS-12 AC7: the pull_request trigger has no filters (Dependabot PRs run CI)', () => {
+  const m = code(ciYml).match(/^on:\s*\n((?:[ \t]+.*\n)+)/m);
+  assert.ok(m, 'on: block missing');
+  const on = m[1];
+  assert.match(on, /^  pull_request:\s*$/m, 'pull_request must be a bare trigger');
+  const after = on.split(/^  pull_request:\s*$/m)[1];
+  assert.doesNotMatch(after, /^    \S/m, 'pull_request has sub-keys (filters)');
+});

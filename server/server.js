@@ -253,12 +253,12 @@ route('GET', '/api/dashboard', auth, (req, res) => {
     ORDER BY e.completed_at IS NOT NULL, e.last_activity_at DESC`).all(u.id);
   const out = { summary: learningSummary(u.id), courses: mine };
   if (u.role !== 'learner') {
-    const scope = u.role === 'manager' ? 'WHERE u.manager_id = ' + Number(u.id) : '';
+    const mgr = u.role === 'manager';
     out.team = db.prepare(`SELECT u.id, u.name, u.job_title,
         COUNT(e.id) AS enrolled, SUM(e.completed_at IS NOT NULL) AS completed, ROUND(AVG(e.progress)) AS avg_progress,
         SUM(e.completed_at IS NULL AND e.due_date < date('now')) AS overdue
-      FROM users u LEFT JOIN enrollments e ON e.user_id = u.id ${scope}
-      ${scope ? 'AND' : 'WHERE'} u.role = 'learner' GROUP BY u.id ORDER BY u.name`).all();
+      FROM users u LEFT JOIN enrollments e ON e.user_id = u.id ${mgr ? 'WHERE u.manager_id = ?' : ''}
+      ${mgr ? 'AND' : 'WHERE'} u.role = 'learner' GROUP BY u.id ORDER BY u.name`).all(...(mgr ? [u.id] : []));
     out.stats = db.prepare(`SELECT
         (SELECT COUNT(*) FROM users WHERE role='learner') AS learners,
         (SELECT COUNT(*) FROM courses WHERE published=1) AS courses,
@@ -526,10 +526,20 @@ route('POST', '/api/users', roles('admin'), async (req, res) => {
 route('PUT', '/api/users/:id', roles('admin'), async (req, res, p) => {
   const b = await readJson(req);
   const u = db.prepare('SELECT * FROM users WHERE id = ?').get(p.id) || fail(404, 'User not found');
-  db.prepare(`UPDATE users SET name=?, role=?, manager_id=?, department=?, job_title=?, active=? WHERE id=?`)
-    .run(b.name ?? u.name, b.role ?? u.role, b.manager_id === undefined ? u.manager_id : (b.manager_id || null),
-      b.department ?? u.department, b.job_title ?? u.job_title, (b.active ?? u.active) ? 1 : 0, u.id);
-  if (b.password) db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(b.password), u.id);
+  // LMS-9: absent, null or "" = no password change. Validate before any write; hash outside the transaction.
+  const setPw = !(b.password == null || b.password === '');
+  if (setPw && (typeof b.password !== 'string' || b.password.length < 6)) fail(400, 'Password must be at least 6 characters');
+  const hash = setPw ? hashPassword(b.password) : null;
+  tx(() => {
+    db.prepare(`UPDATE users SET name=?, role=?, manager_id=?, department=?, job_title=?, active=? WHERE id=?`)
+      .run(b.name ?? u.name, b.role ?? u.role, b.manager_id === undefined ? u.manager_id : (b.manager_id || null),
+        b.department ?? u.department, b.job_title ?? u.job_title, (b.active ?? u.active) ? 1 : 0, u.id);
+    if (setPw) {
+      // New password: clear the lock and sign out every session of this user except the caller's own.
+      db.prepare('UPDATE users SET password_hash = ?, failed_logins = 0, locked_until = NULL WHERE id = ?').run(hash, u.id);
+      db.prepare('DELETE FROM sessions WHERE user_id = ? AND token <> ?').run(u.id, req.token);
+    }
+  });
   send(res, 200, { ok: true });
 });
 route('POST', '/api/users/:id/unlock', roles('admin'), (req, res, p) => {
@@ -577,9 +587,10 @@ function canSeeUser(viewer, userId) {
 /** Course report: every enrolled learner's progress, per-item status and quiz scores. */
 route('GET', '/api/reports/courses/:id', roles('admin', 'instructor', 'manager'), (req, res, p) => {
   const course = getCourse(p.id);
-  const scope = req.user.role === 'manager' ? 'AND u.manager_id = ' + Number(req.user.id) : '';
+  const mgr = req.user.role === 'manager';
   const learners = db.prepare(`SELECT e.id AS enrollment_id, u.id, u.name, u.email, e.progress, e.enrolled_at, e.due_date, e.completed_at, e.last_activity_at
-    FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.course_id = ? ${scope} ORDER BY u.name`).all(course.id);
+    FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.course_id = ? ${mgr ? 'AND u.manager_id = ?' : ''} ORDER BY u.name`)
+    .all(course.id, ...(mgr ? [req.user.id] : []));
   const { flat } = courseItems(course.id, 0);
   const items = flat.map(i => ({ kind: i.kind, id: i.id, title: i.title, type: i.type }));
   for (const l of learners) {

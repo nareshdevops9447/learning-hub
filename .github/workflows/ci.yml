@@ -1,5 +1,7 @@
 name: CI
 
+# LMS-12 AC7: keep `pull_request` unfiltered (no branches/paths/actor filters) so
+# Dependabot PRs run every job like any other PR.
 on:
   push:
   pull_request:
@@ -18,6 +20,10 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# LMS-15: every action runs on the node24 runtime (minimum majors checked against each
+# tag's action.yml `runs.using`, 2026-12-01): checkout >= v5, setup-node >= v5,
+# upload-artifact >= v6, cache >= v5. Pinned one major behind the newest; Dependabot
+# (LMS-12) proposes newer majors. Guarded by test/ci-config.test.js (runs in `npm test`).
 jobs:
   test:
     name: npm test (Node ${{ matrix.node }})
@@ -28,8 +34,8 @@ jobs:
       matrix:
         node: ["22.x", "lts/*"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: ${{ matrix.node }}
       - run: node --version
@@ -37,19 +43,41 @@ jobs:
       - run: npm test
 
   # LMS-2 / ADR-0001: Playwright browser journeys. The only job that installs
-  # anything (the playwright devDependency). No lockfile yet (ADR-0001 item 7),
-  # so `npm install` rather than `npm ci`.
+  # anything (the playwright devDependency). LMS-12: package-lock.json is committed,
+  # so `npm ci` installs exactly the locked tree and fails if it is out of sync.
   e2e:
     name: e2e (Playwright, Chromium)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: "22.x"
-      - run: npm install --no-audit --no-fund
-      - run: npx playwright install --with-deps chromium
+      - run: npm ci --no-audit --no-fund
+      # LMS-14: cache the browsers (never node_modules) keyed by OS + the exact Playwright
+      # pin, so a version bump changes the key and downloads fresh browsers (AC3).
+      - name: Read Playwright version
+        id: pw
+        run: echo "version=$(node -p "require('./package.json').devDependencies.playwright")" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browsers
+        id: pw-cache
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ steps.pw.outputs.version }}
+      # Both install steps retry 3 times in total, 15 s apart (AC1). `if "$@"` keeps `-e`
+      # from aborting on a failed attempt; the step fails on the final `return 1` (AC4).
+      - name: Install Playwright browsers (Chromium + OS deps)
+        if: steps.pw-cache.outputs.cache-hit != 'true'
+        run: |
+          retry() { for i in 1 2 3; do echo "attempt $i/3: $*"; if "$@"; then return 0; fi; if [ "$i" -lt 3 ]; then sleep 15; fi; done; echo "::error::failed after 3 attempts: $*"; return 1; }
+          retry npx playwright install --with-deps chromium
+      - name: Install Playwright browsers (OS deps only, cache hit)
+        if: steps.pw-cache.outputs.cache-hit == 'true'
+        run: |
+          retry() { for i in 1 2 3; do echo "attempt $i/3: $*"; if "$@"; then return 0; fi; if [ "$i" -lt 3 ]; then sleep 15; fi; done; echo "::error::failed after 3 attempts: $*"; return 1; }
+          retry npx playwright install-deps chromium
       # The harness writes no screenshots/traces (helpers.cjs never starts tracing);
       # server logs are folded into failure messages. Keep the full run output as a log.
       - name: npm run e2e
@@ -58,7 +86,7 @@ jobs:
         run: npm run e2e 2>&1 | tee e2e-output.log
       - name: Upload e2e output on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: e2e-output
           path: |
@@ -80,7 +108,7 @@ jobs:
       CI_EMAIL: ci-persist@example.test
       CI_PASSWORD: ci-persist-pw
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Build image
         run: docker compose build
       - name: Start and wait for healthy

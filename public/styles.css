@@ -173,3 +173,6 @@ main { min-width: 0; } /* grid item must not grow to its table's width: lets .ta
 input, select, textarea { border-color: var(--input-border); } /* WCAG 1.4.11: field boundary >= 3:1 */
 input[aria-invalid="true"] { border-color: var(--bad); }
 .notif-panel a.item:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; } /* ring not clipped by the scrolling panel */
+/* LMS-11: neutral help text under a field (not an error). */
+.field-hint { color: var(--muted); font-size: .85rem; margin-top: .25rem; }
+.field-hint:empty { display: none; }
