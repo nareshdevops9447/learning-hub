@@ -15,13 +15,14 @@ If capacity runs short, LMS-3 is the scope to drop (it is last in order).
 **Sprint 1 velocity: 18/18 points** (all four stories Accepted; LMS-1's conditions were met on CI on 2026-12-01).
 Sprint-close condition for all four (DoD #6): devops finalises the `CHANGELOG.md` 1.1.0 entry (drop "release candidate", remove the stale "notifications e2e in progress" known issue) and fixes the README image line (`node:22-alpine` → the pinned `node:22.23.5-alpine3.24`).
 
-## Sprint 2 (hardening) · capacity 20 · committed 13 points
+## Sprint 2 (hardening) · capacity 20 · committed 17 points
 **Sprint 2 goal (approved by the stakeholder, 2026-12-01):** Close the security and data-quality gaps found in Sprint 1 (sessions revoked on every password change, validated emails and due dates, fully parameterised SQL, automated dependency updates), keep the now-proven CI pipeline reliable and supported (Node 24-ready actions, no flaky browser install), and find out whether YouTube/Vimeo lessons can keep the anti-skip rule.
 
-**Committed (in order):** LMS-9 (2), LMS-8 (1), LMS-11 (2), LMS-10 (2), LMS-15 (1), LMS-14 (2), LMS-12 (1), LMS-13 (2, timebox) = **13 points**. Estimates are PO guesses, which the tech lead confirms at planning. The 7 points of spare capacity are left unused on purpose: Sprint 3 features are **not** pulled in (stakeholder decision).
-- **Order note:** LMS-15, LMS-14 and LMS-12 all edit `.github/workflows/ci.yml`, so they must run one after another in that order (rule: no parallel edits of the same file). Doing LMS-15 first keeps the first Dependabot PRs small.
-- **Drop candidate** if capacity runs short: LMS-12 (it is last among the build items and nothing depends on it).
-- **PO-side Ready:** every item has a persona, a benefit, Given/When/Then criteria and no open stakeholder questions. Before the board starts, the tech lead adds a design note to each item, and the UX designer adds a short UX note for the two items with UI (LMS-10, LMS-11).
+**Committed (in order):** LMS-9 (2), LMS-8 (1), LMS-11 (2), LMS-10 (3), LMS-15 (1), LMS-14 (2), LMS-12 (2), LMS-13 (2, timebox), LMS-16 (2, bug added mid-sprint) = **17 points**. Estimates were confirmed by the tech lead at planning: LMS-10 was raised from 2 to 3 and LMS-12 from 1 to 2, so the planned total was 15, not 13 (header corrected 2026-12-01, flagged by the scrum master). LMS-16's 2 points are a PO guess until the tech lead confirms them.
+- **Spare capacity:** 3 points stay unused on purpose. Sprint 3 features are **not** pulled in (stakeholder decision). Of the 5 spare points after planning, 2 went to LMS-16, a Must bug found by the LMS-13 spike (added by the orchestrator on 2026-12-01). It is not new feature scope.
+- **Order note:** LMS-15, LMS-14 and LMS-12 all edit `.github/workflows/ci.yml`, so they must run one after another in that order (rule: no parallel edits of the same file). Doing LMS-15 first keeps the first Dependabot PRs small. LMS-16 edits only the progress route in `server/server.js`, so it must not run in parallel with any other task that edits `server/server.js`.
+- **Drop candidate** if capacity runs short: LMS-12 (it is last among the build items and nothing depends on it). LMS-16 is a Must and is **not** a drop candidate.
+- **PO-side Ready:** every item has a persona, a benefit, Given/When/Then criteria and no open stakeholder questions. Design notes are in place for LMS-8 to LMS-15, and the UX notes for the two items with UI exist (`docs/design/LMS-10-email-validation.md`, `docs/design/LMS-11-due-date-validation.md`). LMS-16 has no UI, so it needs no UX note. The tech lead adds its design note before its task starts.
 
 **Stakeholder decisions (2026-12-01):**
 1. **Scope:** Sprint 2 is the hardening set above. Sprint 3 is features: LMS-4 (YouTube/Vimeo lessons, only if LMS-13 says go), LMS-6 (question bank), LMS-5 (learning paths). Together they finish the backlog.
@@ -29,6 +30,12 @@ Sprint-close condition for all four (DoD #6): devops finalises the `CHANGELOG.md
 3. **Delivery:** one branch and one PR per sprint (Sprint 2: branch `sprint-2`).
 4. **LMS-12:** the repo is `nareshdevops9447/learning-hub`, and the Dependabot config is a file in the repo (`.github/dependabot.yml`). A committed `package-lock.json` must not break the zero-runtime-dependency rule: `dependencies` stays empty, and `playwright` is the only devDependency.
 5. **LMS-14/15:** CI is green on `main`. LMS-14's root cause (the Playwright install failure in one run) cannot be read from the logs without auth, so a mitigation (retry plus cache) is accepted instead of a root-cause fix.
+
+**Questions for stakeholder (Sprint 3 planning).** These come from ADR-0004 (`docs/adr/0004-third-party-video-lessons.md`, LMS-13 spike). The team has **not** answered them. LMS-4a and LMS-4b stay "Ready pending stakeholder" until they are answered.
+1. **Third-party scripts and privacy:** is it acceptable that Google or Vimeo scripts run in the app's origin, where they could read the learner's sign-in token, and that learner viewing data goes to those vendors? Is a consent or privacy notice needed?
+2. **Terms of service, and Vimeo first:** who confirms YouTube and Vimeo terms compliance (legal or you)? If nobody can confirm the official YouTube IFrame API reference and Developer Policies before Sprint 3 planning, is it acceptable to ship Vimeo (LMS-4b) first and hold YouTube (LMS-4a)?
+3. **Duration source of truth:** do you accept a staff-entered (editor pre-filled) duration as the source of truth for third-party lessons? If staff enter it wrongly, completion becomes too easy (too short) or needs more than one viewing (too long).
+4. **Vendor-side failures:** do you accept that vendor-side problems (video removed, made private or region-blocked, or ads shown) can stop a learner completing the lesson until staff fix it?
 
 ### LMS-1: Health endpoint, Docker image and CI pipeline
 - **Type:** Tech debt · **Priority:** Must · **Estimate:** 3 · **Status:** Accepted (Done; conditions met 2026-12-01, was "Accepted with conditions" at the Sprint 1 review on 2026-11-30)
@@ -335,7 +342,7 @@ Sprint-close condition for all four (DoD #6): devops finalises the `CHANGELOG.md
   - **Tests:** new `test/sql-scope.test.js`. (1) Static: read every `server/*.js` with `fs` and assert no match for `/'\s*\+\s*Number\(/` and `/manager_id = '\s*\+/` (AC1). (2) Create a manager, one report, one non-report via `POST /api/users`, enrol both in one course as admin; manager's `GET /api/dashboard` `team` and `GET /api/reports/courses/:id` `learners` contain the report only (AC2, AC3); admin sees both (AC4).
 
 ### LMS-11: Validate due dates when assigning courses
-- **Type:** Story · **Priority:** Should · **Estimate:** 2 (confirmed by tech lead) · **Status:** Ready (committed to Sprint 2; UX note pending, see the Sprint 2 header)
+- **Type:** Story · **Priority:** Should · **Estimate:** 2 (confirmed by tech lead) · **Status:** Ready (committed to Sprint 2; UX note: `docs/design/LMS-11-due-date-validation.md`)
 - **As a** manager **I want** an invalid due date rejected when I assign training **so that** reminders and overdue reports never silently miss an assignment.
 - **Acceptance criteria**
   1. Given `POST /api/enrollments` with a `due_date` that is not a real calendar date in exactly `YYYY-MM-DD` format, When it is called by an admin, instructor or manager, Then it returns 400 `Due date must be a valid date (YYYY-MM-DD)`. Each of these must be rejected: `2026-13-01`, `2026-02-30`, `2027-02-29`, `2026-1-5`, `2026/12/01`, `01-12-2026`, `2026-12-01T00:00`, ` 2026-12-01` (leading space), `next friday`, the number `20261201`, `true`, an array and an object.
@@ -362,7 +369,7 @@ Sprint-close condition for all four (DoD #6): devops finalises the `CHANGELOG.md
   - **Risk:** existing rows with garbage dates stay (out of scope); QA reports the demo-seed count with `SELECT COUNT(*) FROM enrollments WHERE due_date IS NOT NULL AND due_date <> '' AND date(due_date) IS NOT due_date`.
 
 ### LMS-10: Validate email format on registration and user create/edit
-- **Type:** Story · **Priority:** Should · **Estimate:** 3 (raised from the PO guess of 2 by tech lead: two forms, a shared client helper, a trim migration and e2e) · **Status:** Ready (committed to Sprint 2; UX note pending, see the Sprint 2 header)
+- **Type:** Story · **Priority:** Should · **Estimate:** 3 (raised from the PO guess of 2 by tech lead: two forms, a shared client helper, a trim migration and e2e) · **Status:** Ready (committed to Sprint 2; UX note: `docs/design/LMS-10-email-validation.md`)
 - **As an** admin **I want** invalid email addresses rejected **so that** every account can sign in, and reset hints and future email delivery work.
 - **Acceptance criteria**
   *Rule: after trimming, an email is valid if it is at most 254 characters long and matches `^[^\s@]+@[^\s@]+\.[^\s@]+$` (exactly one `@`, a non-empty local part, and a domain with at least one dot and no spaces).*
@@ -490,14 +497,104 @@ Sprint-close condition for all four (DoD #6): devops finalises the `CHANGELOG.md
   - Output: `docs/adr/0004-third-party-video-lessons.md` only, status Proposed. Prototype (stubbed `YT.Player` / `Vimeo.Player` fed through `page.route`) stays in the tech-lead scratchpad.
   - **Environment risk:** vendor docs hosts may be blocked by the sandbox proxy, like `api.github.com` today. Any question that cannot be sourced is answered "unknown" with the reason, as AC2 allows, and counts against the recommendation (AC3 default No-go).
   - Can run fully in parallel with all build tasks (touches no shared file).
+- **PO update for AC5 (2026-12-01):** ADR-0004 recommends "Go with reduced scope". LMS-4 is now split into LMS-4a (YouTube, 5) and LMS-4b (Vimeo, 3), with criteria for both and the cut parts recorded as Won't in LMS-4's notes. The four product trade-offs are listed under "Questions for stakeholder (Sprint 3 planning)" in the Sprint 2 header and have not been decided by the team. The duration bug the spike found is logged as LMS-16. Spike acceptance itself (AC1 to AC5, plus the ADR peer review) is done at the sprint review.
+
+### LMS-16: A learner can complete a video lesson instantly by forging `duration` when the lesson has no stored duration
+- **Type:** Bug · **Priority:** Must · **Estimate:** 2 (PO guess; the tech lead confirms it) · **Status:** Ready (committed to Sprint 2, added 2026-12-01; tech-lead design note to be added before the task starts)
+- **As an** admin / L&D **I want** video completion to depend only on a duration that staff control **so that** compliance completions and certificates mean that the learner actually watched the video.
+- **Severity:** Major. It breaks the anti-skip rule (a core product promise) for any video lesson stored with `lessons.duration_sec = 0`, and one learner's forged request changes the lesson for **every** learner. It affects uploaded videos today (the editor saves 0 when `probeDuration` fails) and is a prerequisite for LMS-4a and LMS-4b. Found and reproduced by the LMS-13 spike (ADR-0004, finding c).
+- **Reproduction (ADR-0004 [P]):** a lesson with `duration_sec = 0`. The learner opens it (`GET /api/lessons/:id`) and sends `POST /api/lessons/:id/progress` `{ "position": 1, "duration": 1, "watched_delta": 1 }`. The response is `{"completed":true,"duration":1}`, and `lessons.duration_sec` is now 1 for everyone (`server/server.js`, progress route: `const duration = Math.max(Number(b.duration) || 0, item.duration_sec || 0, lp?.duration || 0)` plus the write-back `if (item.duration_sec === 0 && duration > 0) UPDATE lessons SET duration_sec = ...`).
+- **Decision for lessons with `duration_sec = 0` (PO, 2026-12-01): fail closed.** While a lesson has no staff-set duration, a heartbeat never completes it, whatever `duration` the client sends. Watch credit (capped by wall-clock time as today) and the resume position are still saved, so the learner loses nothing: once staff set the duration, the learner's next heartbeat completes the lesson if their credited time already reaches 90% of it. *Rejected alternative:* accepting the client duration above a floor. Any floor F still lets a forged client complete in about 0.44 × F seconds, and no single floor fits both short and long videos.
+- **Acceptance criteria**
+  1. Given a published video lesson with `lessons.duration_sec = 0` that a learner has opened, When the learner sends `POST /api/lessons/:id/progress` with `{ "position": 1, "duration": 1, "watched_delta": 1 }` (the ADR-0004 reproduction), Then the response has `"completed": false` and `"just_completed": false`, `lesson_progress.completed` stays 0, and the course progress is unchanged.
+  2. Given the same lesson, When a learner sends heartbeats with any client `duration` (including `1`, `0.5`, `"5"`, a negative number and a missing value), Then `lessons.duration_sec` in the DB is still 0 afterwards, and a second learner's `GET /api/lessons/:id` returns `duration_sec: 0`. A heartbeat never writes `lessons.duration_sec` for any lesson.
+  3. Given the same lesson, When a learner sends heartbeats over real elapsed time, Then `lesson_progress.watched_seconds` increases by no more than the existing cap (`elapsed × 2.05 + 1` per beat) and `last_position` is stored, so resume still works.
+  4. Given a learner on a `duration_sec = 0` lesson whose credited `watched_seconds` is at least 54, When staff set `duration_sec` to 60 with `PUT /api/lessons/:id` and the learner then sends one more heartbeat, Then the lesson completes (`"completed": true`, `"just_completed": true`). Given credited time below 54, Then it does not complete.
+  5. Given a video lesson with `duration_sec = 100`, When a learner sends a client `duration` smaller than 100 (for example 1), Then the `duration` in the response is at least 100 and the lesson completes only when credited `watched_seconds` reaches at least 90. A client `duration` larger than `duration_sec` may only raise that learner's own required watch time (unchanged behaviour), and never changes `lessons.duration_sec`.
+  6. Given a learner who already sent a small forged `duration` on a lesson (stored in their `lesson_progress.duration`), When staff later set `duration_sec` to a larger value, Then completion for that learner still needs at least 90% of the staff value. A stored learner duration never lowers the threshold.
+  7. Given the existing suites, Then `npm test` and `npm run e2e` stay green, including the Sprint 1 video anti-skip journey: seeking to the end does not complete a seeded 15-second lesson, and real playback does.
+- **Notes / out of scope:**
+  - API only. No schema change and no UI change. Tests go in a new API test file (tech lead names it), using fresh lessons created by staff through the API, never the seeded ones. Tests may set `lessons.duration_sec` and backdate `lesson_progress.last_report_at` directly in the DB, as `test/auth.test.js` does for lock expiry.
+  - **How staff fix a legacy lesson:** re-save it in the course editor, which probes the duration for uploaded and direct `.mp4`/`.webm` files, or set `duration_sec` with `PUT /api/lessons/:id`. At review, QA reports how many video lessons in the demo seed have `duration_sec = 0` (`SELECT COUNT(*) FROM lessons WHERE type = 'video' AND COALESCE(duration_sec, 0) = 0`).
+  - **Known side effect (accepted):** until staff set a duration, learners on such a lesson see "% watched" but cannot complete it. Making the editor *require* a duration, and adding a visible duration field, belong to LMS-4a (ADR-0004 decision). They are out of scope here.
+  - Out of scope: showing a "duration missing" warning to staff or learners, back-filling durations for existing lessons, recomputing completions that were already granted through this bug, and the transcript `watched_pct` value for lessons without a duration.
 
 ### LMS-4: YouTube / Vimeo lessons with progress tracking
-- **Type:** Story · **Priority:** Should · **Estimate:** 5 · **Status:** New
+- **Type:** Story · **Priority:** Should · **Estimate:** 8 in total (revised from 5 by ADR-0004), tracked as LMS-4a (5) + LMS-4b (3) · **Status:** Split on 2026-12-01 into LMS-4a and LMS-4b. No work is tracked on this item; it stays as the parent record.
 - **As an** instructor **I want** to use YouTube or Vimeo links as lesson videos **so that** I don't have to upload large files.
-- **Acceptance criteria**
+- **Original acceptance criteria (superseded by LMS-4a and LMS-4b):**
   1. Given a YouTube URL in a video lesson, When a learner plays it, Then progress, resume and the 90% anti-skip rule work exactly as they do for uploaded videos.
   2. Given an unsupported URL, When the instructor saves, Then they see a clear validation error.
-- **Notes / out of scope:** Sprint 3 candidate (stakeholder scope decision, 2026-12-01). Not Ready: LMS-13 (Sprint 2) decides Go, reduced scope or No-go, and the PO rewrites these criteria in Sprint 2 based on its ADR.
+- **Notes / out of scope:**
+  - Sprint 3 candidate (stakeholder scope decision, 2026-12-01). The LMS-13 spike (ADR-0004, `docs/adr/0004-third-party-video-lessons.md`) recommends **Go with reduced scope**. Third-party lessons reuse the unchanged, server-capped heartbeat through a client-side player adapter. The server adds URL validation and canonicalisation, and requires a staff-set `duration_sec > 0`. There is no schema change and no new npm dependency.
+  - **Prerequisite:** LMS-16 (forged duration bug), Sprint 2. Without it, every third-party lesson could be completed instantly.
+  - **Order condition (ADR-0004):** the YouTube facts come from a secondary source, and the YouTube ToS could not be read. If nobody confirms the official IFrame API reference and Developer Policies on an unblocked network before Sprint 3 planning, LMS-4b (Vimeo) ships first and LMS-4a is held for a follow-up spike (ToS on measuring playback, embed playback rates, referrer requirement, nocookie behaviour). See stakeholder question 2.
+  - **Won't (cut from LMS-4 by ADR-0004):** playlists; live streams (YouTube `/live/`, Vimeo `/event/`); YouTube Shorts; start-time (`t=`) parameters, which are dropped; hiding or locking the vendor's controls; client-side playback-speed limits (the server cap is enough); vendor captions and chapters integration; Vimeo showcases, albums, channels and groups; YouTube channels and `@handles`; other hosts (Wistia, Loom and so on); the sandboxed relay iframe for vendor scripts (not prototyped); adding a `Content-Security-Policy` header (none exists today; if one is added later it must allow the vendor origins listed in ADR-0004 e).
+
+### LMS-4a: YouTube video lessons with server-capped progress
+- **Type:** Story · **Priority:** Should · **Estimate:** 5 (ADR-0004; the tech lead confirms at Sprint 3 planning) · **Status:** Ready pending stakeholder (Sprint 3 candidate). Blocked on stakeholder questions 1 to 4 and on confirming the official YouTube docs and ToS. Needs a UX spec for the editor duration field and the learner error state before it is fully Ready.
+- **As an** instructor **I want** to paste a YouTube link as a video lesson **so that** I don't have to upload large files, while learners still have to really watch it to complete it.
+- **Acceptance criteria**
+  *Server: URL rule (shared by every video lesson; covers both providers so that LMS-4b only adds the player)*
+  1. Given staff create (`POST /api/modules/:id/lessons`) or update (`PUT /api/lessons/:id`) a video lesson with any of these `video_url` values: `https://www.youtube.com/watch?v=dQw4w9WgXcQ`, the same with `m.` or no `www.`, `https://youtu.be/dQw4w9WgXcQ`, `https://www.youtube.com/embed/dQw4w9WgXcQ`, `https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ`, or `https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42&si=abc&list=PL1`, Then the request succeeds and the stored `video_url` is exactly `https://www.youtube.com/watch?v=dQw4w9WgXcQ`.
+  2. Given the Vimeo forms `https://vimeo.com/76979871`, `https://vimeo.com/76979871/abc123def4` and `https://player.vimeo.com/video/76979871?h=abc123def4`, Then they are accepted and stored as `https://vimeo.com/76979871` or `https://vimeo.com/76979871/abc123def4`.
+  3. Given any of these `video_url` values, Then the request returns 400 `Unsupported video URL` and nothing is saved: `http://www.youtube.com/watch?v=dQw4w9WgXcQ`, a playlist (`https://www.youtube.com/playlist?list=PL1`, or a `list=` with no `v=`), a channel or `@handle`, `https://www.youtube.com/live/dQw4w9WgXcQ`, `https://www.youtube.com/shorts/dQw4w9WgXcQ`, a video ID that is not 11 characters of `[A-Za-z0-9_-]`, a URL with a username/password or a port, `https://youtube.com.evil.test/watch?v=dQw4w9WgXcQ`, a Vimeo showcase, album, channel, group or `/event/` URL, and `javascript:alert(1)`.
+  4. Given an uploaded file (`/uploads/...`) or an `https:` URL ending in `.mp4` or `.webm`, Then it is accepted unchanged (existing behaviour). Given a `PUT /api/lessons/:id` body that does not include `video_url`, Then a legacy stored URL is not re-validated and the update succeeds.
+  5. Given a YouTube or Vimeo `video_url` with `duration_sec` missing, 0, negative or not a number, Then the request returns 400 `Video duration is required` and nothing is saved.
+  *Editor*
+  6. Given the lesson editor with a YouTube link, When the instructor pastes it, Then a labelled duration field is pre-filled from the player's reported duration, the instructor can change it, and the saved `duration_sec` equals the field's value. A 400 `Unsupported video URL` or `Video duration is required` is shown inline under the matching field (`aria-invalid`, `aria-describedby`, focus on the field), following the LMS-10/LMS-11 inline-error pattern.
+  *Learner playback (e2e against a stubbed YouTube player; no request reaches a vendor)*
+  7. Given a published YouTube lesson with `duration_sec = 20`, When the learner presses play and the stub plays at 1x past 18 seconds, Then the lesson completes, exactly as for uploaded videos.
+  8. Given the same lesson, When the stub seeks to the end and a heartbeat is sent, Then the lesson does not complete. When the stub plays at rate 4, Then server credit stays within the existing cap (about 2.05x wall clock).
+  9. Given a learner with a saved `last_position` on a YouTube lesson, When they reopen it, Then the player is asked to seek to that position (`seekTo(last_position, true)`) once it is ready.
+  10. Given a YouTube lesson, Then the player iframe is built from the parsed video ID on `https://www.youtube-nocookie.com/embed/<id>` (never from the raw stored URL), playback does not autostart, and the YouTube API script is requested only on a YouTube lesson page. Opening any other page makes no request to a YouTube host.
+  11. Given the stub raises a player error (for example the video was removed), Then the learner sees `This video can't be played. Ask your instructor to check the lesson.`, the page has no uncaught errors, and nothing is credited.
+  12. Given the lesson page, Then it works at 375px in light and dark mode.
+  13. Given `npm test`, Then the server URL parser has unit tests for every value in AC1 to AC4. Given `npm run e2e`, Then AC6 to AC12 run fully offline: the vendor script and iframe hosts are served from stubs in `test/e2e/fixtures/` through `page.route`.
+- **Notes / out of scope:** Design: ADR-0004 (to be moved to Accepted by the tech lead). Depends on LMS-16. Includes the shared parts: the provider adapter refactor of the existing `<video>` tracking loop, the server URL parser for both providers, the duration rule and the editor duration field. The stubs can drift from the real vendor API, so before release someone runs an optional manual smoke test against real YouTube, outside CI. **If LMS-4b ships first** (order condition in LMS-4), the shared parts move into LMS-4b and the tech lead re-estimates both items. Cut scope: see the Won't list in LMS-4.
+
+### LMS-4b: Vimeo video lessons with server-capped progress
+- **Type:** Story · **Priority:** Should · **Estimate:** 3 (ADR-0004; assumes LMS-4a is done first; the tech lead confirms at Sprint 3 planning) · **Status:** Ready pending stakeholder (Sprint 3 candidate). Blocked on stakeholder questions 1 to 4. Needs a UX spec before it is fully Ready (it can reuse the LMS-4a spec).
+- **As an** instructor **I want** to paste a Vimeo link, including an unlisted one, as a video lesson **so that** I can use videos the company already hosts on Vimeo.
+- **Acceptance criteria**
+  1. Given a published Vimeo lesson (`https://vimeo.com/76979871`, `duration_sec = 20`), When the learner presses play and the stubbed Vimeo player plays at 1x past 18 seconds, Then the lesson completes.
+  2. Given the same lesson, When the stub fires `seeking`/`seeked` to the end and a heartbeat is sent, Then the lesson does not complete. When the stub reports rate 2 through `playbackratechange`, Then credit stays within the existing server cap.
+  3. Given a learner with a saved `last_position`, When they reopen the lesson, Then the player is asked to `setCurrentTime(last_position)` once it is ready.
+  4. Given an unlisted lesson stored as `https://vimeo.com/76979871/abc123def4`, Then the player iframe is `https://player.vimeo.com/video/76979871?h=abc123def4&dnt=1`, built from the parsed ID and hash, never from the raw URL, and playback does not autostart.
+  5. Given a Vimeo lesson, Then `https://player.vimeo.com/api/player.js` is requested only on a Vimeo lesson page.
+  6. Given the stub raises a player error, Then the learner sees `This video can't be played. Ask your instructor to check the lesson.`, with no uncaught page errors and no credit.
+  7. Given the lesson editor with a Vimeo link, Then the duration field is pre-filled from the Vimeo player's duration and can be edited, as in LMS-4a AC6.
+  8. Given `npm run e2e`, Then AC1 to AC7 run fully offline against a Vimeo stub in `test/e2e/fixtures/`, and the lesson page works at 375px in light and dark mode.
+- **Notes / out of scope:** Design: ADR-0004 (finding a, Vimeo facts from the vendor's own SDK README, so no sourcing condition). Depends on LMS-16, and on LMS-4a for the adapter, the URL parser and the editor duration field. If the stakeholder chooses Vimeo first, those shared parts plus the server criteria (LMS-4a AC2 to AC5 for Vimeo) move here and the tech lead re-estimates. Vimeo limits that are accepted: speed changes may be disabled by the video owner or need a PRO account, and `ended` does not fire when loop is on. Cut scope: see the Won't list in LMS-4.
+
+### LMS-17: Enforce the 6-character password minimum when an admin creates a user
+- **Type:** Bug · **Priority:** Should · **Estimate:** 1 (PO guess; the tech lead confirms it) · **Status:** New (Sprint 3 candidate, not committed)
+- **As an** admin / L&D **I want** the same password minimum on every path that sets a password **so that** no account starts with a password weaker than the one self-registration allows.
+- **Acceptance criteria**
+  1. Given an admin, When `POST /api/users` is called with a non-empty `password` shorter than 6 characters (e.g. `"12345"`), or with a non-string password (`123456`, `true`, `["abcdef"]`, `{}`), Then it returns 400 `Password must be at least 6 characters` and no user is created.
+  2. Given a password of exactly 6 characters, Then the user is created (201) and can log in with it.
+  3. Given a missing or empty password, Then today's `Name, email and password are required` message is unchanged.
+  4. Given the admin "Add user" form with a password shorter than 6 characters, When the admin submits, Then the message is shown inline under the password field (same pattern as LMS-10), and no user is created.
+- **Notes / out of scope:** Source: QA test plans for Sprint 2 (`POST /api/users` accepts passwords shorter than 6 characters). Register, reset and `PUT /api/users/:id` (LMS-9) already enforce the rule. Existing accounts with short passwords are not forced to change (out of scope).
+
+### LMS-18: An admin password change cancels the user's outstanding reset links
+- **Type:** Story · **Priority:** Should · **Estimate:** 1 (PO guess; the tech lead confirms it) · **Status:** New (Sprint 3 candidate, not committed)
+- **As an** admin **I want** setting a user's password to cancel any reset link I issued earlier **so that** a link sent before an account was compromised (or sent to the wrong person) cannot undo the new password.
+- **Acceptance criteria**
+  1. Given a user with an unused, unexpired reset link, When an admin sets their password with `PUT /api/users/:id` (`{ "password": "<6+ chars>" }`), Then `POST /api/auth/reset/check` and `POST /api/auth/reset` with that link's token both return 400 `Invalid or expired reset link`, and the admin's new password still works.
+  2. Given `PUT /api/users/:id` without a password (or with `""`/`null`), Then an outstanding reset link stays usable.
+  3. Given a new reset link issued **after** the admin password change, Then it works normally.
+  4. Given the password change, the session revocation, the lock clear (LMS-9) and the link cancellation, Then they all happen in one transaction (checked in tech-lead review).
+- **Notes / out of scope:** **PO decision (2026-12-01):** yes, an admin password change cancels outstanding links. It is consistent with LMS-7 AC10 (only the newest credential is valid) and with LMS-9's purpose (lock an attacker out). Source: QA LMS-9 test plan, "ambiguous" note. QA records the current behaviour during Sprint 2 exploratory testing. No UI change.
+
+### LMS-19: Reject passwords that are only spaces
+- **Type:** Story · **Priority:** Could · **Estimate:** 1 (PO guess; the tech lead confirms it) · **Status:** New (Sprint 3 candidate, not committed)
+- **As an** admin / L&D **I want** whitespace-only passwords rejected **so that** nobody can set a password of six spaces that only looks valid.
+- **Acceptance criteria**
+  1. Given `POST /api/auth/register`, `POST /api/users`, `PUT /api/users/:id` or `POST /api/auth/reset`, When the password is 6 or more characters but contains only whitespace (e.g. `"      "`, tabs, or a mix), Then it returns 400 with that endpoint's existing short-password message and nothing is saved (for reset, the token stays usable).
+  2. Given a password with leading or trailing spaces around other characters (e.g. `" abc def "`), Then it is accepted and stored exactly as sent (passwords are never trimmed), and logging in needs the same spaces.
+  3. Given the register form and the reset page, When the password is whitespace only, Then the client shows the same inline error without calling the API.
+- **Notes / out of scope:** **PO decision (2026-12-01):** reject whitespace-only passwords, but never trim passwords. Source: QA LMS-9 test plan, "ambiguous" note (register and reset behave the same today, so this is a consistency improvement, not a defect). Out of scope: password strength rules or blocklists (unchanged from LMS-7).
 
 ### LMS-6: Question bank and randomised quizzes
 - **Type:** Story · **Priority:** Could · **Estimate:** 5 · **Status:** New

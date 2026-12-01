@@ -176,3 +176,6 @@ input[aria-invalid="true"] { border-color: var(--bad); }
 /* LMS-11: neutral help text under a field (not an error). */
 .field-hint { color: var(--muted); font-size: .85rem; margin-top: .25rem; }
 .field-hint:empty { display: none; }
+/* Sprint 2 UX review (docs/design/sprint-2-ux-review.md, m1): on an invalid field the focus ring sat on top of the --bad border and hid it,
+   at exactly the moment focus is moved there. Offset the ring so the ring and the red border both show. */
+input[aria-invalid="true"]:focus-visible { outline-offset: 2px; }
