@@ -347,22 +347,46 @@ Sprint-close condition for all four (DoD #6): devops finalises the `CHANGELOG.md
 - **Notes / out of scope:** Source: the deprecation warning on the LMS-1 runs (2026-12-01). AC3 uses the PR run, not a `main` run, because delivery is one PR per sprint; the first run on `main` after the merge is recorded as well when it happens. Overlaps with LMS-12: Dependabot `github-actions` updates keep the actions current after this one-off bump. Edit order on `ci.yml`: LMS-15, then LMS-14, then LMS-12. Out of scope: pinning actions to commit SHAs (possible later hardening).
 
 ### LMS-14: Make the Playwright browser install step in CI reliable
-- **Type:** Tech debt · **Priority:** Should · **Estimate:** 2 (PO guess; team to confirm) · **Status:** New
+- **Type:** Tech debt · **Priority:** Should · **Estimate:** 2 (PO guess; tech lead to confirm) · **Status:** Ready (committed to Sprint 2)
 - **As a** team **we want** the CI `e2e` job to fail only when a test fails, not when the browser download or apt install fails **so that** a red build always means a real regression, and nobody learns to ignore red builds.
 - **Acceptance criteria**
-  1. Given the `e2e` job, When `npx playwright install --with-deps chromium` fails with a transient error, Then the step is retried, at least 2 retries with a back-off, before the job fails.
-  2. Given a second run with the same Playwright version (`package.json` pin), Then the Chromium browser binaries are restored from an `actions/cache` keyed on the OS and the Playwright version, and the download is skipped (visible in the log as a cache hit). OS packages (`--with-deps`) may still be installed.
-  3. Given the install step fails after all retries, Then the job fails with the step clearly named in the run, and test-result artifacts are not expected. The existing upload-on-failure step must not error because the directory is missing.
-  4. Given the change, When CI runs on `main` twice in a row, Then the `e2e` job is green both times, and the second run shows the cache hit. Run URLs are recorded in `CHANGELOG.md`.
-- **Notes / out of scope:** Source: LMS-1 red-path run [46660815256](https://github.com/nareshdevops9447/learning-hub/actions/runs/46660815256), where `e2e` failed at the install step before any test ran. The cause is unconfirmed (job logs need auth) and probably transient. As a first task, devops reads that job log and notes the cause in this item; if it is a real defect rather than flakiness, raise a Bug instead. Out of scope: a prebuilt Playwright container image, and retrying failed tests (`retries` hides real flakiness).
+  1. Given the `e2e` job, When the browser install command fails, Then it is attempted **3 times in total** (2 retries), with a wait of at least 10 seconds between attempts, and each attempt is logged as `attempt N/3`. A later attempt that succeeds lets the job carry on.
+  2. Given the Chromium binaries for the pinned Playwright version are already cached, When the `e2e` job runs, Then `actions/cache` restores the browser directory (`~/.cache/ms-playwright`). The cache key is built from `runner.os` and the exact Playwright version (from `package.json`, or the lockfile hash once LMS-12 lands). The log shows a cache hit, the browser download is skipped, and only the OS packages are installed (`npx playwright install-deps chromium`, also retried as in AC1).
+  3. Given the Playwright version changes, Then the cache key changes and the browsers are downloaded fresh (checked in review from the key expression).
+  4. Given the install fails on all 3 attempts, Then the job fails at a step whose name contains "Install Playwright browsers", no e2e tests run, and the "Upload e2e output on failure" step finishes without an error even though the output files are missing.
+  5. **Red-path evidence (retro action item 2):** on a throwaway branch where the install command is forced to fail (for example an invalid browser name), one CI run shows the 3 logged attempts, the job failing at the named step from AC4, and the upload step passing. The run URL is recorded in `CHANGELOG.md`, and the stakeholder deletes the branch afterwards.
+  6. **Green-path evidence:** two consecutive CI runs on the sprint PR (branch `sprint-2`) with the same Playwright version both have a green `e2e` job, and the second run shows the cache hit from AC2. Both run URLs are recorded in `CHANGELOG.md`.
+- **Notes / out of scope:** Source: LMS-1 red-path run [46660815256](https://github.com/nareshdevops9447/learning-hub/actions/runs/46660815256), where `e2e` failed at the install step before any test ran. **Stakeholder decision (2026-12-01):** the root cause cannot be read from the logs without auth, so this mitigation is accepted without a root-cause analysis. If a later run shows a real, repeatable defect, raise a Bug. Uses no third-party retry action: a shell loop is enough and keeps the action list small (LMS-15 AC2). Edit order on `ci.yml`: after LMS-15, before LMS-12. Out of scope: a prebuilt Playwright container image, and retrying failed **tests** (`retries` hides real flakiness).
+
+### LMS-12: Automated dependency updates (Dependabot) and a committed lockfile
+- **Type:** Tech debt · **Priority:** Should · **Estimate:** 1 (PO guess; tech lead to confirm) · **Status:** Ready (committed to Sprint 2; sprint drop candidate)
+- **As an** admin **I want** the base image, the test tooling and the CI actions kept up to date automatically **so that** security fixes reach us without anyone remembering to check.
+- **Acceptance criteria**
+  1. Given `.github/dependabot.yml` (version 2), Then it has three `updates` entries, each with `directory: "/"` and `schedule.interval: weekly`: `docker` (the `node:22.23.5-alpine3.24` base image in `Dockerfile`), `npm` (the `playwright` devDependency) and `github-actions` (the actions in `ci.yml`).
+  2. Given the `docker` entry, Then semver-major updates of the `node` image are ignored, so Dependabot keeps the image on the Node 22 line. Moving the app to a new Node major is a product decision, not an automatic bump.
+  3. Given `package-lock.json` is committed, Then `package.json` has no `dependencies` (the key is absent or `{}`), `playwright` is its only devDependency, pinned exactly, and the lockfile's root package (`packages[""]`) matches: no `dependencies`, and `devDependencies` is exactly `{ "playwright": "<same pin>" }`.
+  4. Given the CI `e2e` job, Then it installs with `npm ci` instead of `npm install`, and the `test` and `docker` jobs still install nothing. The `Dockerfile` still does not run `npm install` or `npm ci`, and does not copy `package-lock.json` into a step that installs anything.
+  5. Given AC1 to AC4, When `npm test` runs, Then an automated test checks them by reading `.github/dependabot.yml`, `package.json`, `package-lock.json`, `.github/workflows/ci.yml` and `Dockerfile` (plain text and JSON parsing, no new dependency).
+  6. Given the sprint PR (branch `sprint-2`), When CI runs on it, Then all 4 jobs succeed with `npm ci` in the `e2e` job. The run URL is recorded in `CHANGELOG.md`.
+  7. Given `ci.yml`, Then its `pull_request` trigger has no branch, path or actor filter that would skip Dependabot PRs (checked in review), so Dependabot PRs run every CI job like any other PR.
+- **Notes / out of scope:** Source: Sprint 1 tech review m9 and ADR-0001 item 7. **Stakeholder constraints (2026-12-01):** the repo is `nareshdevops9447/learning-hub`, the config is a file in the repo, and the lockfile must not break the zero-runtime-dependency rule. Dependabot only reads its config from the default branch, so the first Dependabot PR can appear only after the Sprint 2 PR is merged to `main`. That is **not** an acceptance condition for this sprint: devops records the first Dependabot run or PR in `CHANGELOG.md` when it happens. Edit order on `ci.yml`: last, after LMS-15 and LMS-14. Out of scope: auto-merge, Dependabot security-only mode, grouping rules, and pinning actions to SHAs.
 
 ### LMS-13: Spike: can YouTube/Vimeo lessons keep the server-capped anti-skip rule?
-- **Type:** Spike · **Priority:** Should · **Estimate:** 2 (timebox) · **Status:** New
-- **As a** team **we want** to know whether third-party player events can feed the existing server-capped progress heartbeat **so that** LMS-4 can be made Ready or re-scoped.
+- **Type:** Spike · **Priority:** Should · **Estimate:** 2 (timebox, not a size estimate) · **Status:** Ready (committed to Sprint 2)
+- **As a** team **we want** to know whether third-party player events can feed the existing server-capped progress heartbeat **so that** LMS-4 can be made Ready, re-scoped, or dropped on evidence rather than guesswork.
 - **Acceptance criteria**
-  1. Given the timebox, Then the tech lead writes an ADR draft that answers: which player APIs (YouTube IFrame API, Vimeo Player SDK) expose current time and playback rate; whether the 2.05x server cap and the 90% rule still hold; what needs to be allowed in the CSP/network; and how e2e can run offline.
-  2. Given the findings, Then the PO updates LMS-4 with acceptance criteria (or marks parts Won't) in the same sprint.
-- **Notes / out of scope:** Unblocks LMS-4. No production code.
+  1. Given the timebox (2 points of tech-lead effort; nobody works past it), Then the tech lead commits an ADR at `docs/adr/0004-third-party-video-lessons.md` with status **Proposed**, in the same format as ADR-0001 to ADR-0003.
+  2. Given the ADR, Then it answers each of these with a sourced answer (a link to the vendor's docs, or the result of a throwaway prototype), or explicitly says "unknown" and why:
+     a. Which events and getters the YouTube IFrame Player API and the Vimeo Player SDK expose for current time, duration, playback rate and play/pause/seek, and how often they can be polled.
+     b. Whether the existing heartbeat (`watched_delta` capped at `elapsed * 2.05 + 1`, the 90% completion rule, and resume from `position`) can be fed from those events **without any server change**, and if not, the smallest server change.
+     c. Which ways around the anti-skip rule are new compared with uploaded videos (for example the vendor's own speed menu, or seeking in the vendor UI), and whether the server cap still stops them.
+     d. What duration the server trusts for a third-party lesson (instructor-entered `duration_sec`, the player's value, or both), and the risk of each.
+     e. What must be allowed in the network and any CSP (script and frame origins), privacy-friendly embed options (`youtube-nocookie.com`, Vimeo `dnt`), and which URL forms LMS-4 should accept and reject.
+     f. How e2e can test it offline (stubbed player script and iframe through `page.route`, as the Sprint 1 video fixture does), without reaching the vendors from CI.
+  3. Given the findings, Then the ADR ends with a **recommendation: Go, Go with reduced scope (saying what is cut), or No-go**, plus a revised LMS-4 estimate in points and the main risks. If the timebox runs out before a question is answered, the recommendation must say so and default to "No-go until a follow-up spike", stating what that spike would answer.
+  4. Given the spike, Then no production code changes: `server/`, `public/`, `package.json` and `ci.yml` are untouched by this item. Any prototype stays in the tech lead's scratchpad, or is committed under `docs/adr/` only as a short snippet inside the ADR.
+  5. Given the ADR before sprint review, Then the PO updates LMS-4 **in the same sprint**: Go means Given/When/Then criteria and status Ready, ready for Sprint 3 planning; reduced scope means criteria for the kept part, with the cut parts recorded as Won't in LMS-4's notes or as a new item; No-go means LMS-4 is marked Won't, with the reason and the ADR link. Any product trade-off the ADR raises (for example accepting a weaker anti-skip guarantee for YouTube) goes to the stakeholder as an open question, not decided by the team.
+- **Notes / out of scope:** Unblocks LMS-4 for Sprint 3. Acceptance for a spike: DoD items 1, 2 and 5 (tests, e2e, UX) do not apply because there is no product code. DoD #3 applies as a peer review of the ADR (the scrum master picks a reviewer other than the author, for example the backend developer). DoD #6 is the ADR itself, plus a one-line `CHANGELOG.md` entry. The PO accepts it when AC1 to AC5 are met, whatever the recommendation is: a well-argued No-go is a successful spike. Out of scope: building LMS-4, other video hosts (Wistia, Loom, and so on), and live streams.
 
 ### LMS-4: YouTube / Vimeo lessons with progress tracking
 - **Type:** Story · **Priority:** Should · **Estimate:** 5 · **Status:** New
@@ -370,12 +394,12 @@ Sprint-close condition for all four (DoD #6): devops finalises the `CHANGELOG.md
 - **Acceptance criteria**
   1. Given a YouTube URL in a video lesson, When a learner plays it, Then progress, resume and the 90% anti-skip rule work exactly as they do for uploaded videos.
   2. Given an unsupported URL, When the instructor saves, Then they see a clear validation error.
-- **Notes / out of scope:** Next sprint candidate. Needs a spike on whether the server-capped anti-skip rule can be honoured with third-party player events before it can be Ready.
+- **Notes / out of scope:** Sprint 3 candidate (stakeholder scope decision, 2026-12-01). Not Ready: LMS-13 (Sprint 2) decides Go, reduced scope or No-go, and the PO rewrites these criteria in Sprint 2 based on its ADR.
 
 ### LMS-6: Question bank and randomised quizzes
 - **Type:** Story · **Priority:** Could · **Estimate:** 5 · **Status:** New
 - **As an** instructor **I want** each attempt to draw N random questions from a larger pool **so that** retakes test understanding rather than memory.
-- **Notes / out of scope:** Needs acceptance criteria before it can be Ready. Moved above LMS-5: same priority, smaller.
+- **Notes / out of scope:** Sprint 3 candidate (stakeholder scope decision, 2026-12-01). Needs acceptance criteria before it can be Ready; the PO refines it during Sprint 2, ready for Sprint 3 planning. Moved above LMS-5: same priority, smaller.
 
 ### LMS-5: Learning paths
 - **Type:** Story · **Priority:** Could · **Estimate:** 8 · **Status:** New
@@ -383,4 +407,4 @@ Sprint-close condition for all four (DoD #6): devops finalises the `CHANGELOG.md
 - **Acceptance criteria**
   1. Given a path with 3 courses, When it is assigned, Then the user is enrolled in all 3, and the path progress is the average of the course progress.
   2. Given a path is complete, Then a path certificate is issued.
-- **Notes / out of scope:** At 8 points this is at the DoR limit; consider splitting (assign path / path certificate) before refining.
+- **Notes / out of scope:** Sprint 3 candidate (stakeholder scope decision, 2026-12-01). At 8 points this is at the DoR limit; consider splitting it (assign a path / path certificate) when it is refined during Sprint 2.
