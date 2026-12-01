@@ -65,7 +65,8 @@ th { font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; color:
 .table-wrap { overflow-x: auto; }
 .alert { padding: .7rem .9rem; border-radius: 8px; background: var(--primary-soft); color: var(--text); margin-bottom: 1rem; }
 .alert.ok { background: var(--ok-soft); } .alert.bad { background: var(--bad-soft); } .alert.warn { background: var(--warn-soft); }
-.toast { position: fixed; bottom: 1.25rem; right: 1.25rem; background: var(--text); color: var(--bg); padding: .7rem 1rem; border-radius: 10px; box-shadow: var(--shadow); z-index: 50; animation: fade .2s; }
+.toasts { position: fixed; bottom: 1.25rem; right: 1.25rem; z-index: 50; display: flex; flex-direction: column; align-items: flex-end; gap: .5rem; max-width: calc(100vw - 2.5rem); pointer-events: none; }
+.toast { background: var(--text); color: var(--bg); padding: .7rem 1rem; border-radius: 10px; box-shadow: var(--shadow); animation: fade .2s; pointer-events: auto; overflow-wrap: anywhere; }
 @keyframes fade { from { opacity: 0; transform: translateY(6px); } }
 
 /* course outline */
@@ -179,3 +180,8 @@ input[aria-invalid="true"] { border-color: var(--bad); }
 /* Sprint 2 UX review (docs/design/sprint-2-ux-review.md, m1): on an invalid field the focus ring sat on top of the --bad border and hid it,
    at exactly the moment focus is moved there. Offset the ring so the ring and the red border both show. */
 input[aria-invalid="true"]:focus-visible { outline-offset: 2px; }
+
+/* LMS-16: Duration field and the learner "no duration" notice */
+#lfDuration { font-variant-numeric: tabular-nums; }
+#durNotice .alert { margin: 0; }
+#durNotice:empty { display: none; }

@@ -119,3 +119,47 @@ test('LMS-12 AC7: the pull_request trigger has no filters (Dependabot PRs run CI
   const after = on.split(/^  pull_request:\s*$/m)[1];
   assert.doesNotMatch(after, /^    \S/m, 'pull_request has sub-keys (filters)');
 });
+
+// ---------------------------------------------------------------- LMS-14 (review m3/m4)
+// Split a job block into steps: each step starts at `      - ` (six spaces, dash).
+const steps = job => job.split(/^(?=      - )/m).filter(s => /^      - /.test(s));
+const RETRY_SCRIPT = '.github/scripts/ci-retry.sh';
+
+test('LMS-14 AC1/AC4: both Playwright install steps run through the shared retry script', () => {
+  const e2e = steps(jobBlocks(ciYml).e2e);
+  const installs = e2e.filter(s => /name:\s*Install Playwright browsers/.test(s));
+  assert.equal(installs.length, 2, 'expected the cache-miss and cache-hit install steps');
+  const wrapped = /^\s*run:\s*bash \.github\/scripts\/ci-retry\.sh npx playwright (install --with-deps chromium|install-deps chromium)\s*$/m;
+  for (const s of installs) assert.match(s, wrapped, `install step not wrapped in ${RETRY_SCRIPT}:\n${s}`);
+  // Any `playwright install` anywhere in ci.yml must be preceded by the retry script.
+  for (const l of code(ciYml).split('\n').filter(l => /playwright install/.test(l))) {
+    assert.match(l, /ci-retry\.sh npx playwright install/, `unwrapped Playwright install: ${l.trim()}`);
+  }
+  // m4: one copy only, no inline retry() function left in the workflow.
+  assert.doesNotMatch(code(ciYml), /\bretry\s*\(\)/, 'inline retry() in ci.yml: use the shared script');
+});
+
+test('LMS-14 AC1/AC4: the retry script makes 3 attempts, >= 10 s apart, and fails after the last', () => {
+  const sh = code(read(RETRY_SCRIPT));
+  assert.match(sh, /^set -euo pipefail$/m);
+  assert.match(sh, /^for i in 1 2 3; do$/m, 'must make exactly 3 attempts');
+  assert.match(sh, /if "\$@"; then exit 0; fi/, 'a successful attempt must exit 0');
+  const sleeps = [...sh.matchAll(/\bsleep\s+(\d+)/g)].map(m => Number(m[1]));
+  assert.equal(sleeps.length, 1, 'expected one sleep between attempts');
+  assert.ok(sleeps[0] >= 10, `attempts must be >= 10 s apart, got ${sleeps[0]} s`);
+  assert.match(sh, /if \[ "\$i" -lt 3 \]; then sleep \d+; fi/, 'no sleep after the final attempt');
+  assert.match(sh, /done\n.*::error::failed after 3 attempts.*\nexit 1\s*$/, 'must exit 1 after the third failure');
+});
+
+test('LMS-14 AC2/AC3: the browser cache key includes runner.os and the pinned Playwright version', () => {
+  const e2e = steps(jobBlocks(ciYml).e2e);
+  const pw = e2e.find(s => /^\s*id:\s*pw\s*$/m.test(s));
+  assert.ok(pw, 'step with id pw (reads the Playwright version) missing');
+  assert.match(pw, /devDependencies\.playwright/, 'pw step must read the pinned devDependency');
+  const cache = e2e.filter(s => /uses:\s*actions\/cache@/.test(s));
+  assert.equal(cache.length, 1, 'expected one actions/cache step');
+  const key = cache[0].match(/^\s*key:\s*(.+)$/m)?.[1] ?? '';
+  assert.match(key, /\$\{\{\s*runner\.os\s*\}\}/, `cache key lacks runner.os: ${key}`);
+  assert.match(key, /\$\{\{\s*steps\.pw\.outputs\.version\s*\}\}/, `cache key lacks the Playwright version: ${key}`);
+  assert.match(cache[0], /^\s*path:\s*~\/\.cache\/ms-playwright\s*$/m, 'cache must hold the browsers only');
+});

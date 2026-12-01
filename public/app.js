@@ -484,7 +484,8 @@ on('/lesson/:id', async (view, id) => {
             <div class="row"><strong id="watchLabel">Watched 0%</strong><span class="spacer"></span><span id="watchStatus" class="badge ${l.completed ? 'ok' : ''}">${l.completed ? 'Completed' : `Watch ${Math.round(l.required_ratio * 100)}% to complete`}</span></div>
             <div style="margin-top:.4rem" id="watchBar">${progressBar(0)}</div>
             <div class="muted" style="margin-top:.3rem">Progress is saved automatically — you can leave and resume where you stopped. Skipping ahead doesn't count as watching.</div>
-          </div>` : ''}
+          </div>
+          <div id="durNotice" role="status"></div>` : ''}
         ${l.type === 'pdf' && l.attachment_url ? `<iframe src="${esc(l.attachment_url)}" style="width:100%;height:70vh;border:1px solid var(--border);border-radius:12px"></iframe>` : ''}
         ${l.attachment_url && l.type !== 'pdf' ? `<p><a class="btn sm" href="${esc(l.attachment_url)}" target="_blank" rel="noopener">⬇ Download attachment</a></p>` : ''}
         ${l.content ? `<div class="card lesson-content">${md(l.content)}</div>` : ''}
@@ -521,6 +522,13 @@ on('/lesson/:id', async (view, id) => {
   // ---- Video tracking: accumulate real playback time; heartbeat every 10s, on pause, end and page leave.
   const v = $('#vid');
   let lastT = null, pending = 0, completed = !!l.completed, watched = l.watched_seconds || 0;
+  // LMS-16: a lesson without a staff-set duration cannot complete (fail closed). Non-blocking: the video still plays.
+  const durationNotice = () => {
+    const n = $('#durNotice');
+    if (!n || n.textContent) return;
+    n.innerHTML = `<div class="alert warn">This video can't be marked complete until your instructor sets its length.</div>`;
+  };
+  if (!completed && !(l.duration_sec > 0)) durationNotice();
   const updateUi = (dur) => {
     const pct = dur ? Math.min(100, Math.round(watched / dur * 100)) : 0;
     $('#watchLabel').textContent = `Watched ${pct}%`; $('#watchBar').innerHTML = progressBar(pct);
@@ -549,7 +557,8 @@ on('/lesson/:id', async (view, id) => {
     }
     try {
       const r = await api(`/api/lessons/${l.id}/progress`, { method: 'POST', body });
-      watched = r.watched_seconds; updateUi(r.duration);
+      watched = r.watched_seconds; updateUi(r.duration || v.duration);
+      if (r.duration_required && !completed) durationNotice();
       if (r.just_completed && !completed) {
         completed = true; $('#watchStatus').textContent = 'Completed'; $('#watchStatus').className = 'badge ok';
         toast('Lesson completed ✓'); revealNext(); onCourseProgress(r.course_progress);
@@ -1075,27 +1084,86 @@ on('/admin/course/:id', async (view, id) => {
       <div class="field" data-for="video"><label>Video — paste a URL (.mp4/.webm) or upload a file</label>
         <div class="row"><input name="video_url" value="${esc(l.video_url || '')}" placeholder="https://…/video.mp4" style="flex:1"><input type="file" accept="video/*" data-up="video_url" style="width:auto"></div>
         <div class="small muted" data-status="video_url"></div></div>
+      <div class="field" data-for="video"><label for="lfDuration">Duration</label>
+        <input id="lfDuration" name="duration" aria-required="true" autocomplete="off" spellcheck="false"
+          placeholder="e.g. 4:30" value="${l.duration_sec > 0 ? esc(fmtDuration(l.duration_sec)) : ''}" style="max-width:12rem" aria-describedby="lfDurHint">
+        <div class="field-error" id="lfDurErr"></div>
+        <div class="field-hint" id="lfDurHint"></div>
+        <div class="field-hint" id="lfDurStatus" role="status"></div></div>
       <div class="field" data-for="pdf"><label>Document (PDF) or attachment</label>
         <div class="row"><input name="attachment_url" value="${esc(l.attachment_url || '')}" style="flex:1"><input type="file" data-up="attachment_url" style="width:auto"></div>
         <div class="small muted" data-status="attachment_url"></div></div>
       <div class="field"><label>Content / notes (supports # headings, **bold**, - lists)</label><textarea name="content">${esc(l.content || '')}</textarea></div>
-      <div class="row"><button class="btn primary">${l.id ? 'Save lesson' : 'Add lesson'}</button><button type="button" class="btn" id="lcancel">Cancel</button></div></form>`;
+      <div class="row"><button class="btn primary" id="lsave">${l.id ? 'Save lesson' : 'Add lesson'}</button><button type="button" class="btn" id="lcancel">Cancel</button></div></form>`;
     const f = $('#lf', box);
-    const sync = () => { $('[data-for=video]', f).style.display = f.type.value === 'video' ? '' : 'none'; };
-    f.type.onchange = sync; sync();
+    // LMS-16: staff-set Duration (seconds, m:ss or h:mm:ss), pre-filled from the video probe. Spec: docs/design/LMS-16-duration-field.md
+    const dur = $('#lfDuration', f), durHint = $('#lfDurHint', f), durStatus = $('#lfDurStatus', f), saveBtn = $('#lsave', f);
+    const saveLabel = saveBtn.textContent;
+    let autoFilled = false, probeSeq = 0;
+    const showParsed = () => {
+      const v = dur.value.trim(), n = parseDuration(v);
+      durHint.textContent = !v ? 'Seconds (270) or minutes:seconds (4:30).'
+        : n === null ? 'Use seconds (270), m:ss (4:30) or h:mm:ss (1:04:30).'
+        : n < 1 || n > MAX_DURATION ? 'Between 1 second and 24 hours.'
+        : `Saved as ${n.toLocaleString()} seconds (${fmtDuration(n)}).`;
+    };
+    dur.addEventListener('input', () => { autoFilled = false; setFieldError(dur, 'lfDurErr', ''); durStatus.textContent = ''; showParsed(); });
+    const prefill = async (url) => {
+      const seq = ++probeSeq;
+      if (!url) return;
+      durStatus.textContent = 'Reading the length from the video…';
+      const secs = await probeDuration(url).catch(() => 0);
+      if (seq !== probeSeq || !f.isConnected) return;   // a newer URL won, or the form was closed
+      if (secs > 0) {
+        dur.value = fmtDuration(secs); autoFilled = true; setFieldError(dur, 'lfDurErr', '');
+        durStatus.textContent = 'Filled in from the video. Check it before saving.';
+      } else {
+        if (autoFilled) { dur.value = ''; autoFilled = false; }
+        durStatus.textContent = dur.value.trim() ? '' : "Couldn't read the length from this video. Enter it yourself.";
+      }
+      showParsed();
+    };
+    const sync = () => {
+      const video = f.type.value === 'video';
+      $$('[data-for=video]', f).forEach(el => { el.style.display = video ? '' : 'none'; });
+      dur.disabled = !video;   // hidden, so it is left out of the form data and the check
+    };
+    f.type.onchange = sync; sync(); showParsed();
+    f.video_url.addEventListener('change', () => prefill(f.video_url.value.trim()));
+    // Editing a legacy lesson saved without a duration: probe once so staff only have to confirm it.
+    if (l.type === 'video' && l.video_url && !(l.duration_sec > 0)) prefill(l.video_url);
     $$('[data-up]', f).forEach(inp => inp.onchange = async () => {
       const file = inp.files[0]; if (!file) return;
       const st = $(`[data-status="${inp.dataset.up}"]`, f);
-      try { const r = await uploadFile(file, p => { st.textContent = `Uploading… ${p}%`; }); f[inp.dataset.up].value = r.url; st.textContent = `Uploaded ${r.name}`; }
-      catch (e) { st.textContent = e.message; }
+      try {
+        const r = await uploadFile(file, p => { st.textContent = `Uploading… ${p}%`; }); f[inp.dataset.up].value = r.url; st.textContent = `Uploaded ${r.name}`;
+        if (inp.dataset.up === 'video_url') prefill(r.url);
+      } catch (e) { st.textContent = e.message; }
     });
-    $('#lcancel', f).onclick = () => { box.innerHTML = ''; };
+    $('#lcancel', f).onclick = () => { probeSeq++; box.innerHTML = ''; };
+    const durErr = (msg) => { setFieldError(dur, 'lfDurErr', msg); dur.focus(); };
     f.onsubmit = async (e) => {
       e.preventDefault();
+      if (saveBtn.disabled) return;
       const b = Object.fromEntries(new FormData(f));
-      // Read real duration from the video so the "90% watched" rule has an accurate denominator.
-      if (b.type === 'video' && b.video_url) b.duration_sec = await probeDuration(b.video_url).catch(() => 0) || l.duration_sec || 0;
-      await api(l.id ? `/api/lessons/${l.id}` : `/api/modules/${moduleId}/lessons`, { method: l.id ? 'PUT' : 'POST', body: b });
+      delete b.duration;
+      if (b.type === 'video') {
+        const v = dur.value.trim(), n = parseDuration(v);
+        if (!v) return durErr('Enter the video length, for example 4:30.');
+        if (n === null) return durErr('Enter the length as seconds (270), m:ss (4:30) or h:mm:ss (1:04:30).');
+        if (n < 1) return durErr('The video length must be at least 1 second.');
+        if (n > MAX_DURATION) return durErr('The video length must be 24 hours (86400 seconds) or less.');
+        b.duration_sec = n;
+        setFieldError(dur, 'lfDurErr', '');
+      }
+      saveBtn.disabled = true; saveBtn.textContent = 'Saving…';
+      try {
+        await api(l.id ? `/api/lessons/${l.id}` : `/api/modules/${moduleId}/lessons`, { method: l.id ? 'PUT' : 'POST', body: b });
+      } catch (err) {
+        saveBtn.disabled = false; saveBtn.textContent = saveLabel;
+        if (err.status === 400 && /duration/i.test(err.message) && b.type === 'video') return durErr(err.message);
+        return toast(err.message);
+      }
       toast('Lesson saved'); router();
     };
   };
@@ -1103,10 +1171,26 @@ on('/admin/course/:id', async (view, id) => {
   $$('[data-editl]').forEach(b => b.onclick = () => lessonForm(b.dataset.m, allLessons.find(l => l.id === Number(b.dataset.editl))));
 });
 
+/** LMS-16: parse "270", "4:30" or "1:04:30" into whole seconds. Returns null when the text is not a valid length. */
+const MAX_DURATION = 86400;
+function parseDuration(text) {
+  const v = String(text || '').trim();
+  let m;
+  if (/^\d+$/.test(v)) return Number(v);
+  if ((m = /^(\d+):([0-5]\d)$/.exec(v))) return Number(m[1]) * 60 + Number(m[2]);
+  if ((m = /^(\d+):([0-5]\d):([0-5]\d)$/.exec(v))) return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+  return null;
+}
+/** 270 -> "4:30", 3870 -> "1:04:30". */
+function fmtDuration(sec) {
+  const s = Math.round(sec), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${r}` : `${m}:${r}`;
+}
+
 function probeDuration(url) {
   return new Promise((resolve, reject) => {
     const v = document.createElement('video'); v.preload = 'metadata'; v.src = url;
-    v.onloadedmetadata = () => resolve(Math.round(v.duration)); v.onerror = reject;
+    v.onloadedmetadata = () => Number.isFinite(v.duration) && v.duration > 0 ? resolve(Math.round(v.duration)) : reject(new Error('no duration')); v.onerror = reject;
     setTimeout(() => reject(new Error('timeout')), 8000);
   });
 }

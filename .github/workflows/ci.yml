@@ -66,18 +66,15 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-${{ steps.pw.outputs.version }}
-      # Both install steps retry 3 times in total, 15 s apart (AC1). `if "$@"` keeps `-e`
-      # from aborting on a failed attempt; the step fails on the final `return 1` (AC4).
+      # Both install steps go through the one shared retry script: 3 attempts in total,
+      # 15 s apart (AC1); the step fails on the script's final `exit 1` (AC4).
+      # Guarded by test/ci-config.test.js (review m3/m4).
       - name: Install Playwright browsers (Chromium + OS deps)
         if: steps.pw-cache.outputs.cache-hit != 'true'
-        run: |
-          retry() { for i in 1 2 3; do echo "attempt $i/3: $*"; if "$@"; then return 0; fi; if [ "$i" -lt 3 ]; then sleep 15; fi; done; echo "::error::failed after 3 attempts: $*"; return 1; }
-          retry npx playwright install --with-deps chromium
+        run: bash .github/scripts/ci-retry.sh npx playwright install --with-deps chromium
       - name: Install Playwright browsers (OS deps only, cache hit)
         if: steps.pw-cache.outputs.cache-hit == 'true'
-        run: |
-          retry() { for i in 1 2 3; do echo "attempt $i/3: $*"; if "$@"; then return 0; fi; if [ "$i" -lt 3 ]; then sleep 15; fi; done; echo "::error::failed after 3 attempts: $*"; return 1; }
-          retry npx playwright install-deps chromium
+        run: bash .github/scripts/ci-retry.sh npx playwright install-deps chromium
       # The harness writes no screenshots/traces (helpers.cjs never starts tracing);
       # server logs are folded into failure messages. Keep the full run output as a log.
       - name: npm run e2e

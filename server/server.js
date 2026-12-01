@@ -359,19 +359,35 @@ route('DELETE', '/api/modules/:id', roles(...STAFF), (req, res, p) => {
 });
 
 const LESSON_FIELDS = ['title', 'type', 'video_url', 'content', 'attachment_url', 'duration_sec', 'position'];
+const MAX_VIDEO_SEC = 86400; // 24 h
+/**
+ * duration_sec is the only duration video completion trusts (LMS-16), so it must be valid on the saved row:
+ * an integer 1..86400 for a video, a non-negative integer for any other type. No coercion: "60", 12.5 and null are refused.
+ */
+function checkLessonDuration(type, sec) {
+  const ok = Number.isInteger(sec) && sec >= 0 && (type !== 'video' || (sec >= 1 && sec <= MAX_VIDEO_SEC));
+  if (!ok) fail(400, 'Video lessons need a duration (duration_sec > 0)');
+}
 route('POST', '/api/modules/:id/lessons', roles(...STAFF), async (req, res, p) => {
   const b = await readJson(req);
   if (!db.prepare('SELECT 1 FROM modules WHERE id = ?').get(p.id)) fail(404, 'Module not found');
+  const type = b.type || 'video';
+  const durationSec = 'duration_sec' in b ? b.duration_sec : 0;
+  checkLessonDuration(type, durationSec);
   const pos = db.prepare('SELECT COALESCE(MAX(position),0)+1 AS n FROM lessons WHERE module_id = ?').get(p.id).n;
   const id = db.prepare(`INSERT INTO lessons (module_id, title, type, video_url, content, attachment_url, duration_sec, position)
-    VALUES (?,?,?,?,?,?,?,?)`).run(p.id, b.title || 'New lesson', b.type || 'video', b.video_url || null, b.content || '',
-    b.attachment_url || null, Number(b.duration_sec) || 0, pos).lastInsertRowid;
+    VALUES (?,?,?,?,?,?,?,?)`).run(p.id, b.title || 'New lesson', type, b.video_url || null, b.content || '',
+    b.attachment_url || null, durationSec, pos).lastInsertRowid;
   send(res, 201, db.prepare('SELECT * FROM lessons WHERE id = ?').get(id));
 });
 route('PUT', '/api/lessons/:id', roles(...STAFF), async (req, res, p) => {
   const b = await readJson(req);
   const l = db.prepare('SELECT * FROM lessons WHERE id = ?').get(p.id) || fail(404, 'Lesson not found');
-  const v = LESSON_FIELDS.map(f => b[f] ?? l[f]);
+  // Validate the resulting row: a title-only edit of a legacy video with duration_sec = 0 is refused too.
+  // An explicit duration_sec (even null) is checked as sent rather than falling back to the stored value.
+  const next = Object.fromEntries(LESSON_FIELDS.map(f => [f, f === 'duration_sec' && f in b ? b[f] : b[f] ?? l[f]]));
+  checkLessonDuration(next.type, next.duration_sec);
+  const v = LESSON_FIELDS.map(f => next[f]);
   db.prepare(`UPDATE lessons SET ${LESSON_FIELDS.map(f => f + '=?').join(',')} WHERE id = ?`).run(...v, l.id);
   send(res, 200, db.prepare('SELECT * FROM lessons WHERE id = ?').get(l.id));
 });
@@ -392,30 +408,40 @@ route('GET', '/api/lessons/:id', auth, (req, res, p) => {
 });
 
 /**
- * Video heartbeat. Client sends { position, duration, watched_delta } every ~10s.
- * watched_delta is real playback time since last beat; the server caps it by wall-clock
- * time elapsed so scrubbing to the end or forging requests cannot fake completion.
+ * Video heartbeat. Client sends { position, watched_delta } every ~10s (a client `duration` is accepted but ignored).
+ * watched_delta is real playback time since the last beat. It is capped by the wall-clock time since the previous
+ * credited beat (or since GET /api/lessons/:id) times VIDEO_MAX_RATE, with no per-request grace, so the credits of
+ * any number of beats add up to at most VIDEO_MAX_RATE x real time (LMS-20).
+ * Completion uses only the staff-set lessons.duration_sec (LMS-16). With duration_sec = 0 the beat is still stored
+ * (resume + capped watch time) but cannot complete, and the response says duration_required: true.
  */
+const VIDEO_MAX_RATE = 2.05; // 2x playback plus a little headroom
+const finite = (x) => (Number.isFinite(Number(x)) ? Number(x) : 0);
 route('POST', '/api/lessons/:id/progress', auth, async (req, res, p) => {
-  const { course, item } = accessItem(req.user, 'lesson', p.id);
   const b = await readJson(req);
+  // From here on the handler is synchronous: no await between reading lesson_progress and writing it, so two
+  // concurrent beats cannot both claim the same elapsed time. The write and the course recompute share a
+  // transaction, so a failed beat leaves last_report_at where it was.
+  const { course, item } = accessItem(req.user, 'lesson', p.id);
   const now = Date.now();
+  const duration = item.duration_sec;
   const lp = db.prepare('SELECT * FROM lesson_progress WHERE user_id = ? AND lesson_id = ?').get(req.user.id, item.id);
-  const duration = Math.max(Number(b.duration) || 0, item.duration_sec || 0, lp?.duration || 0);
-  const elapsed = lp?.last_report_at ? (now - lp.last_report_at) / 1000 : 0;
-  const delta = Math.max(0, Math.min(Number(b.watched_delta) || 0, elapsed * 2.05 + 1)); // allow up to 2x playback speed
+  const elapsed = lp?.last_report_at ? Math.max(0, (now - lp.last_report_at) / 1000) : 0;
+  const delta = Math.max(0, Math.min(finite(b.watched_delta), elapsed * VIDEO_MAX_RATE));
   const watched = Math.min(duration || Infinity, (lp?.watched_seconds || 0) + delta);
-  const position = Math.max(0, Math.min(Number(b.position) || 0, duration || Infinity));
+  const position = Math.max(0, Math.min(finite(b.position), duration || Infinity));
   const nowComplete = lp?.completed || (duration > 0 && watched >= duration * VIDEO_COMPLETE_RATIO) ? 1 : 0;
-  db.prepare(`INSERT INTO lesson_progress (user_id, lesson_id, last_position, watched_seconds, duration, completed, completed_at, last_report_at, updated_at)
-      VALUES (?,?,?,?,?,?,?,?, datetime('now'))
-    ON CONFLICT(user_id, lesson_id) DO UPDATE SET last_position=excluded.last_position, watched_seconds=excluded.watched_seconds,
-      duration=excluded.duration, completed=excluded.completed, completed_at=COALESCE(lesson_progress.completed_at, excluded.completed_at),
-      last_report_at=excluded.last_report_at, updated_at=excluded.updated_at`)
-    .run(req.user.id, item.id, position, watched, duration, nowComplete, nowComplete ? new Date().toISOString() : null, now);
-  if (item.duration_sec === 0 && duration > 0) db.prepare('UPDATE lessons SET duration_sec = ? WHERE id = ?').run(Math.round(duration), item.id);
-  const course_progress = nowComplete && !lp?.completed ? recomputeProgress(req.user.id, course.id) : null;
-  send(res, 200, { watched_seconds: watched, duration, completed: !!nowComplete, just_completed: !!(nowComplete && !lp?.completed), course_progress });
+  const course_progress = tx(() => {
+    db.prepare(`INSERT INTO lesson_progress (user_id, lesson_id, last_position, watched_seconds, duration, completed, completed_at, last_report_at, updated_at)
+        VALUES (?,?,?,?,?,?,?,?, datetime('now'))
+      ON CONFLICT(user_id, lesson_id) DO UPDATE SET last_position=excluded.last_position, watched_seconds=excluded.watched_seconds,
+        duration=excluded.duration, completed=excluded.completed, completed_at=COALESCE(lesson_progress.completed_at, excluded.completed_at),
+        last_report_at=excluded.last_report_at, updated_at=excluded.updated_at`)
+      .run(req.user.id, item.id, position, watched, duration, nowComplete, nowComplete ? new Date().toISOString() : null, now);
+    return nowComplete && !lp?.completed ? recomputeProgress(req.user.id, course.id) : null;
+  });
+  send(res, 200, { watched_seconds: watched, duration, completed: !!nowComplete, just_completed: !!(nowComplete && !lp?.completed),
+    duration_required: !duration, course_progress });
 });
 
 /** Mark a text/pdf lesson complete (videos complete only through watch time). */

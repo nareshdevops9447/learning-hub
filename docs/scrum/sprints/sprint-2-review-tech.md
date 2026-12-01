@@ -102,5 +102,5 @@ Only the fixer updates a status, with evidence (command + output or a test name)
 | C1 | backend-developer | Open (new Must bug) |
 | m1 | backend-developer | Open |
 | m2 | backend-developer (PO decides the sprint) | Open |
-| m3 | devops-engineer | Open |
-| m4 | devops-engineer | Open (optional) |
+| m3 | devops-engineer | Fixed (devops): `test/ci-config.test.js` adds 3 LMS-14 tests (both install steps wrapped in `.github/scripts/ci-retry.sh`, no inline `retry()`; script = 3 attempts, `sleep 15` >= 10 s, `exit 1` after the last; cache `key:` has `runner.os` + `steps.pw.outputs.version`). Scratch-copy mutations (drop wrapper from either step, inline retry, 2 attempts, `sleep 5`, `exit 0`, no `if`, key without os/version, hardcoded version) each give `# fail 1`; real file `# fail 0`; `npm test` 186/186 |
+| m4 | devops-engineer | Fixed (devops): one copy in `.github/scripts/ci-retry.sh` (not in the image: Dockerfile copies `scripts/` only), both steps `run: bash .github/scripts/ci-retry.sh npx playwright ...`. Under `bash --noprofile --norc -eo pipefail`: pass first try rc=0 0 s; pass on 3rd rc=0 30 s; always fail rc=1 after 3 attempts 30 s with `::error::` |
