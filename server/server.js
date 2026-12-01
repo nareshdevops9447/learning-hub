@@ -207,7 +207,30 @@ function findReset(token) {
   if (!TOKEN_RE.test(token)) return undefined;
   return db.prepare(`SELECT * FROM password_resets WHERE token_hash = ? AND used_at IS NULL AND expires_at > datetime('now')`).get(sha256hex(token));
 }
-const emailHint = (email) => { const at = email.lastIndexOf('@'); return `${email[0]}\u2022\u2022\u2022${email.slice(at)}`; };
+const emailHint = (email) => {
+  const at = email.lastIndexOf('@');
+  return at < 1 ? '\u2022\u2022\u2022' : `${email[0]}\u2022\u2022\u2022${email.slice(at)}`; // legacy rows without a local part or '@'
+};
+
+// LMS-10: email rule. Normalise on write only; users.email is COLLATE NOCASE, so lookups are already case-insensitive.
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const INVALID_EMAIL = 'Enter a valid email address';
+/** Absent, falsy or blank after trimming: keeps the route's existing "required" message. */
+const missingEmail = (v) => !v || (typeof v === 'string' && !v.trim());
+/** Trimmed, ASCII-lower-cased address (same folding as NOCASE), or fail(400). Call after the "required" check. */
+function normEmail(v) {
+  if (typeof v !== 'string') fail(400, INVALID_EMAIL);
+  const e = v.trim().replace(/[A-Z]+/g, s => s.toLowerCase());
+  if (e.length > 254 || !EMAIL_RE.test(e)) fail(400, INVALID_EMAIL);
+  return e;
+}
+/** Run a users INSERT; a UNIQUE(email) violation (a concurrent duplicate) becomes 409 instead of 500. */
+function insertUser(conflictMsg, insert) {
+  try { return insert(); } catch (e) {
+    if (e.errcode === 2067 && /users\.email/.test(e.message)) fail(409, conflictMsg); // SQLITE_CONSTRAINT_UNIQUE
+    throw e;
+  }
+}
 
 route('POST', '/api/auth/reset/check', async (req, res) => {
   const { token } = await readJson(req);
