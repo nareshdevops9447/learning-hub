@@ -40,9 +40,13 @@ async function api(path, { method = 'GET', body, raw, headers = {} } = {}) {
   return data;
 }
 
+// UX M1 (WCAG 4.1.3): one persistent polite live region, created at load, so screen readers announce every toast.
+const toastRegion = Object.assign(document.createElement('div'), { id: 'toasts', className: 'toasts' });
+toastRegion.setAttribute('role', 'status'); toastRegion.setAttribute('aria-live', 'polite');
+document.body.appendChild(toastRegion);
 function toast(msg) {
   const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg;
-  document.body.appendChild(t); setTimeout(() => t.remove(), 3200);
+  toastRegion.appendChild(t); setTimeout(() => t.remove(), 3200);
 }
 const isStaff = () => ['admin', 'instructor'].includes(state.user?.role);
 const canReport = () => ['admin', 'instructor', 'manager'].includes(state.user?.role);
@@ -765,6 +769,7 @@ on('/reports/:id', async (view, id) => {
   const avg = r.learners.length ? Math.round(r.learners.reduce((s, l) => s + l.progress, 0) / r.learners.length) : 0;
   const users = canReport() ? await api('/api/users') : [];
   const enrolledIds = new Set(r.learners.map(l => l.id));
+  const assignable = users.filter(u => !enrolledIds.has(u.id) && u.active);
   const csv = () => {
     const rows = [['Name', 'Email', 'Progress %', 'Enrolled', 'Due', 'Completed', ...r.items.map(i => i.title)],
       ...r.learners.map(l => [l.name, l.email, l.progress, l.enrolled_at, l.due_date || '', l.completed_at || '',
@@ -782,11 +787,14 @@ on('/reports/:id', async (view, id) => {
     </div>
     <details class="card" style="margin-bottom:1rem"><summary><strong>Assign learners</strong></summary>
       <form id="assignForm" style="margin-top:.8rem"><div class="form-grid">
-        <div class="field"><label for="assignUsers">Learners</label><select id="assignUsers" name="users" multiple size="5">${users.filter(u => !enrolledIds.has(u.id) && u.active).map(u => `<option value="${u.id}">${esc(u.name)} (${esc(u.role)})</option>`).join('')}</select></div>
+        <div class="field"><label${assignable.length ? ' for="assignUsers"' : ''}>Learners</label>${assignable.length
+          ? `<select id="assignUsers" name="users" multiple size="5" aria-describedby="assignUsersHint">${assignable.map(u => `<option value="${u.id}">${esc(u.name)} (${esc(u.role)})</option>`).join('')}</select>
+          <div class="field-hint" id="assignUsersHint">Hold Ctrl (Cmd on Mac) to select more than one.</div>`
+          : '<p class="muted small" style="margin:.25rem 0 0">Everyone is already enrolled in this course.</p>'}</div>
         <div class="field"><label for="assignDue">Due date (optional)</label><input id="assignDue" type="date" name="due_date">
           <div class="field-error" id="assignDueErr"></div>
           <div class="field-hint" id="assignDueHint"></div></div>
-      </div><button class="btn primary" id="assignBtn">Assign course</button></form></details>
+      </div><button class="btn primary" id="assignBtn"${assignable.length ? '' : ' disabled'}>Assign course</button></form></details>
     <div class="card table-wrap"><table>
       <thead><tr><th>Learner</th><th style="min-width:140px">Progress</th>${r.items.map((it, i) => `<th title="${esc(it.title)}">${it.kind === 'quiz' ? 'Q' : 'L'}${i + 1}</th>`).join('')}<th>Due</th><th>Last active</th></tr></thead>
       <tbody>${r.learners.map(l => `<tr><td><a href="#/people/${l.id}">${esc(l.name)}</a></td>
@@ -812,7 +820,7 @@ on('/reports/:id', async (view, id) => {
   due.addEventListener('input', onDue); due.addEventListener('change', onDue);
   $('#assignForm').onsubmit = async (e) => {
     e.preventDefault();
-    const user_ids = [...e.target.users.selectedOptions].map(o => Number(o.value));
+    const user_ids = [...(e.target.users?.selectedOptions || [])].map(o => Number(o.value));
     if (!user_ids.length) return toast('Select at least one learner');
     setFieldError(due, 'assignDueErr', '');
     assignBtn.disabled = true; assignBtn.textContent = 'Assigning…';
@@ -851,7 +859,7 @@ on('/people', async (view) => {
       <div class="field"><label for="ufDept">Department</label><input id="ufDept" name="department" value="${esc(u.department || '')}"></div>
       <div class="field"><label for="ufJob">Job title</label><input id="ufJob" name="job_title" value="${esc(u.job_title || '')}"></div>
       ${u.id ? `<div class="field"><span aria-hidden="true" style="display:block;font-size:.85rem;margin-bottom:.25rem">&nbsp;</span><label class="check"><input type="checkbox" name="active" ${u.active ? 'checked' : ''}> Active</label></div>` : ''}
-    </div><div class="row"><button class="btn primary">Save</button><button type="button" class="btn" id="cancelU">Cancel</button></div></form>`;
+    </div><div class="row"><button class="btn primary" id="ufSave">Save</button><button type="button" class="btn" id="cancelU">Cancel</button></div></form>`;
     $('#cancelU').onclick = () => { $('#userForm').innerHTML = ''; };
     const emailIn = $('#ufEmail');
     const emailErr = (msg) => { setFieldError(emailIn, 'ufEmailErr', msg); emailIn.focus(); };
@@ -867,8 +875,13 @@ on('/people', async (view) => {
         if (v && !validEmail(v)) return emailErr('Enter a valid email address');
         setFieldError(emailIn, 'ufEmailErr', '');
       }
+      // UX m4: busy state so a double click cannot send a second POST (which would get a false 409).
+      const save = $('#ufSave');
+      if (save.disabled) return;
+      save.disabled = true; save.textContent = 'Saving…';
       try { await api(u.id ? `/api/users/${u.id}` : '/api/users', { method: u.id ? 'PUT' : 'POST', body: b }); toast('Saved'); router(); }
       catch (err) {
+        save.disabled = false; save.textContent = 'Save';
         if (!u.id && (err.status === 409 || (err.status === 400 && /valid email/i.test(err.message)))) return emailErr(err.message);
         toast(err.message);
       }
