@@ -222,6 +222,20 @@ Every `run:` step uses `shell: bash` (workflow-level `defaults`), which GitHub r
 `bash -eo pipefail`. Piped commands (`| tee`, `| jq`, `| cmp`) therefore fail the step when any stage fails.
 Keep this default; without it GitHub uses `bash -e` with no pipefail.
 
+**Verification record.** The pipeline first ran on 2026-12-01: all four jobs passed on `main`
+([run 46660659376](https://github.com/nareshdevops9447/learning-hub/actions/runs/46660659376)), and a deliberately failing test
+on a throwaway branch turned both `test` jobs red ([run 46660815256](https://github.com/nareshdevops9447/learning-hub/actions/runs/46660815256)).
+Details are in `CHANGELOG.md` (1.1.0, Known issues).
+
+**Re-running the red-path check** (after you change `ci.yml` triggers or the test step):
+1. `git checkout -b ci-failure-check main`, then add `test/zz-ci-failure-check.test.js` with a failing `assert.equal(1, 2)`.
+2. Commit and push the branch. The `push` trigger runs CI for any branch.
+3. Confirm that both `npm test` jobs conclude `failure`. You can check unauthenticated with `curl -s https://api.github.com/repos/<owner>/<repo>/actions/runs/<id>/jobs`.
+4. Delete the branch on GitHub and locally. Never merge it.
+
+Job logs (`/actions/jobs/<id>/logs`) need an authenticated token. Without one, use the job's step conclusions and
+`/check-runs/<job_id>/annotations`.
+
 Playwright is pinned to `1.63.0` in `devDependencies` (ADR-0001). Bump the pin and
 the dev-sandbox global install together.
 

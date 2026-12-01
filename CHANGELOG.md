@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.1.0] - 2026-11-30 (Sprint 1)
 
-Sprint 1 stories LMS-2, LMS-3 and LMS-7 were accepted by the Product Owner; LMS-1 was accepted with conditions (see Known issues).
+Sprint 1 stories LMS-2, LMS-3 and LMS-7 were accepted by the Product Owner; LMS-1 was accepted with conditions, which CI verified on 2026-12-01 (see Known issues).
 Final regression on the released code: `npm test` 45/45 and `npm run e2e` 28/28 passing.
 
 ### Added
@@ -51,7 +51,16 @@ Final regression on the released code: `npm test` 45/45 and `npm run e2e` 28/28 
 - Account lockout and single-use, hashed reset tokens (LMS-7, see Added).
 
 ### Known issues / unverified
-- **LMS-1 Docker persistence and CI: pending first CI run.** There is no Docker daemon in the dev environment, so the image build, `docker compose up` and volume persistence across restarts (AC2), and the CI workflow itself, were only reviewed statically. They will be verified by the first GitHub Actions run; LMS-1 is Done once all CI jobs are green and a deliberate-failure check turns the build red.
+- **LMS-1 Docker persistence and CI: verified on GitHub Actions (2026-12-01).** The conditions are met; the PO records final acceptance in the backlog.
+  - Green path, first CI run on `main` (commit `a2812b7`, push event): [run 46660659376](https://github.com/nareshdevops9447/learning-hub/actions/runs/46660659376), conclusion `success`.
+    - `npm test (Node 22.x)`: success ([job](https://github.com/nareshdevops9447/learning-hub/actions/runs/46660659376/job/142688986932))
+    - `npm test (Node lts/*)`: success ([job](https://github.com/nareshdevops9447/learning-hub/actions/runs/46660659376/job/142688986582))
+    - `e2e (Playwright, Chromium)`: success ([job](https://github.com/nareshdevops9447/learning-hub/actions/runs/46660659376/job/142688986300))
+    - `docker compose (health + volume persistence)`: success, which proves AC2: image build, health check, and user + upload surviving `down`/`up` ([job](https://github.com/nareshdevops9447/learning-hub/actions/runs/46660659376/job/142688986985))
+  - Red path, deliberate failure (AC3): branch `ci-failure-check` (commit `4735c5b`, never merged) added `test/zz-ci-failure-check.test.js` with `assert.equal(1, 2)`. The branch push triggered CI: [run 46660815256](https://github.com/nareshdevops9447/learning-hub/actions/runs/46660815256), conclusion `failure`. Both `npm test` jobs failed at the `npm test` step ([Node 22.x](https://github.com/nareshdevops9447/learning-hub/actions/runs/46660815256/job/142689525739), [Node lts/*](https://github.com/nareshdevops9447/learning-hub/actions/runs/46660815256/job/142689525899)), so a failing test turns the build red. Locally, `node --test test/zz-ci-failure-check.test.js` exits 1 with `# fail 1`.
+  - Not explained yet: in the red-path run the `e2e` job also failed, at the `npx playwright install --with-deps chromium` step, before any test ran ([job](https://github.com/nareshdevops9447/learning-hub/actions/runs/46660815256/job/142689525796)). The same step passed on `main`. The job logs need authentication, so the cause (probably a transient apt or download error) is not confirmed. Watch for it again.
+  - The `ci-failure-check` branch could not be deleted from this environment (the git push to delete it returned HTTP 403). Delete it on GitHub (Branches page). It is not merged and does not affect `main`.
+  - Every job warns that `actions/checkout@v4`, `actions/setup-node@v4` and `actions/upload-artifact@v4` target the deprecated Node.js 20 runtime. They still run (on Node.js 24); bump to their next major versions in a later sprint.
 - Open follow-ups are tracked in the backlog as LMS-8 to LMS-13 (see `docs/scrum/backlog.md`).
 
 ## [1.0.0] - Sprint 0
