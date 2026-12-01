@@ -619,10 +619,13 @@ const isIsoDate = (s) => {
 };
 
 route('POST', '/api/enrollments', roles('admin', 'instructor', 'manager'), async (req, res) => {
-  const { user_ids = [], course_id, due_date } = await readJson(req);
-  // Validate before any lookup or write, so a bad date changes nothing (past dates are allowed).
+  const { user_ids, course_id, due_date } = await readJson(req);
+  // Validate before any lookup or write, so bad input changes nothing (past dates are allowed).
   const due = due_date === undefined || due_date === null || due_date === '' ? null : due_date;
   if (due !== null && !isIsoDate(due)) fail(400, 'Due date must be a valid date (YYYY-MM-DD)');
+  if (!Array.isArray(user_ids) || !user_ids.length || !user_ids.every(id => Number.isInteger(id) && id > 0)) {
+    fail(400, 'user_ids must be a non-empty array of user ids');
+  }
   getCourse(course_id);
   if (req.user.role === 'manager') {
     for (const uid of user_ids) {

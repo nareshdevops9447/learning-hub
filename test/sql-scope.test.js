@@ -24,14 +24,117 @@ const login = async (email, password) => {
 };
 
 test('LMS-8 AC1: no server source builds SQL by concatenating a value', () => {
-  const dir = path.resolve(import.meta.dirname, '..', 'server');
-  const files = fs.readdirSync(dir).filter(f => f.endsWith('.js'));
-  assert.ok(files.includes('server.js') && files.includes('db.js'));
-  for (const f of files) {
-    const src = fs.readFileSync(path.join(dir, f), 'utf8');
+  for (const [f, src] of serverSources()) {
     assert.doesNotMatch(src, /'\s*\+\s*Number\(/, `${f}: string + Number(...) concatenation`);
     assert.doesNotMatch(src, /manager_id = '\s*\+/, `${f}: manager_id = ' + concatenation`);
   }
+});
+
+// ---- Review m1: every SQL string passed to db.prepare/db.exec is a literal; `${...}` is allowed only for code constants.
+function serverSources() {
+  const dir = path.resolve(import.meta.dirname, '..', 'server');
+  const files = fs.readdirSync(dir).filter(f => f.endsWith('.js'));
+  assert.ok(files.includes('server.js') && files.includes('db.js'));
+  return files.map(f => [f, fs.readFileSync(path.join(dir, f), 'utf8')]);
+}
+/**
+ * Identifiers that may be interpolated, per file, each with the only definition(s) allowed for it, so renaming a
+ * user value to an allowed name does not pass. Everything else must be bound with `?`.
+ */
+const ALLOWED_IDS = {
+  'server.js': {
+    table: [/const table = kind === 'lesson' \? 'lessons' : 'quizzes';/],
+    where: [/const where = u\.role === 'admin' \? '' : 'WHERE a\.employee_id = \? OR a\.reviewer_id = \?';/],
+  },
+  'db.js': {
+    table: [/function addColumn\(table, column, ddl\)/],
+    ddl: [/function addColumn\(table, column, ddl\)/],
+    WS: [/const WS = `[^`$]*`;/],
+  },
+};
+const STR = String.raw`'[^'\\]*'`;
+const SAFE_EXPR = [
+  new RegExp(String.raw`^\w+ \? ${STR} : ${STR}$`), // a flag choosing between two string literals
+  /^[A-Z_]+_FIELDS\.map\(f => f \+ '=\?'\)\.join\(','\)$/, // a constant column list, values bound with ?
+];
+/** Read a JS string/template literal starting at src[i]; returns { end, exprs } (end = index after the closing quote). */
+function readLiteral(src, i) {
+  const q = src[i]; const exprs = []; i++;
+  while (i < src.length && src[i] !== q) {
+    if (src[i] === '\\') { i += 2; continue; }
+    if (q === '`' && src[i] === '$' && src[i + 1] === '{') {
+      let depth = 1, j = i + 2;
+      while (depth) { if (src[j] === '{') depth++; else if (src[j] === '}') depth--; else if ("'\"`".includes(src[j])) { j = readLiteral(src, j).end; continue; } j++; }
+      exprs.push(src.slice(i + 2, j - 1).trim()); i = j; continue;
+    }
+    i++;
+  }
+  return { end: i + 1, exprs };
+}
+/** The identifier has its allowed definition, and every assignment to it in the file is that definition. */
+function allowedDefinition(src, id, defs) {
+  if (!defs.every(re => re.test(src))) return false;
+  const lines = src.split('\n').filter(l => new RegExp(String.raw`\b${id}\s*=(?![=>])`).test(l));
+  return lines.every(l => defs.some(re => re.test(l)));
+}
+function sqlInterpolationProblems(file, src) {
+  const problems = []; const allowed = ALLOWED_IDS[file] || {};
+  const line = (i) => src.slice(0, i).split('\n').length;
+  for (const m of src.matchAll(/\b(?:db|database)\.(?:prepare|exec)\(\s*/g)) {
+    const at = m.index + m[0].length; const where = `${file}:${line(m.index)}`;
+    if (!"'\"`".includes(src[at])) {
+      const id = /^[A-Z_][A-Z0-9_]*(?=\s*\))/.exec(src.slice(at))?.[0];
+      const def = id && new RegExp(String.raw`const ${id} = (\`[^\`$]*\`|'[^']*');`).test(src);
+      if (!def) problems.push(`${where}: SQL is not a literal or a constant without interpolation`);
+      continue;
+    }
+    const { end, exprs } = readLiteral(src, at);
+    if (!/^\s*[),]/.test(src.slice(end))) problems.push(`${where}: SQL literal is concatenated`);
+    for (const e of exprs) {
+      const ok = SAFE_EXPR.some(re => re.test(e)) || (allowed[e] && allowedDefinition(src, e, allowed[e]));
+      if (!ok) problems.push(`${where}: \${${e}} interpolated into SQL`);
+    }
+  }
+  if (file === 'db.js') { // addColumn's table and ddl are interpolated, so its call sites must pass literals
+    for (const c of src.matchAll(/\baddColumn\(([^)]*)\)/g)) {
+      if (c[1] !== 'table, column, ddl' && !new RegExp(String.raw`^${STR}, ${STR}, ${STR}$`).test(c[1])) problems.push(`${file}: addColumn(${c[1]}) with a non-literal`);
+    }
+  }
+  return problems;
+}
+
+test('review m1: SQL template literals interpolate only allow-listed code constants (server/*.js)', () => {
+  let sites = 0;
+  for (const [f, src] of serverSources()) {
+    assert.deepEqual(sqlInterpolationProblems(f, src), [], f);
+    for (const m of src.matchAll(/\b(?:db|database)\.(?:prepare|exec)\(\s*`/g)) sites += readLiteral(src, m.index + m[0].length - 1).exprs.length;
+  }
+  assert.ok(sites >= 12, `the scan sees the known constant interpolations (${sites})`);
+});
+
+test('review m1: the guard flags interpolated or concatenated values (planted examples)', () => {
+  const planted = [
+    "db.prepare(`SELECT * FROM users WHERE id = ${u.id}`).get();",
+    "db.prepare(`SELECT * FROM users WHERE email = '${b.email}'`).get();",
+    "db.exec(`DELETE FROM sessions WHERE token = ${req.token}`);",
+    "db.prepare(`SELECT * FROM users ${mgr ? `WHERE id = ${u.id}` : ''}`).all();",
+    "db.prepare(`SELECT * FROM users ORDER BY ${b.sort}`).all();",
+    "const where = b.filter; db.prepare(`SELECT * FROM appraisals ${where}`).all();",
+    "const where = u.role === 'admin' ? '' : 'WHERE a.employee_id = ? OR a.reviewer_id = ?';\n" +
+      "const x = 1; where = 'WHERE id = ' + p.id; db.prepare(`SELECT * FROM appraisals ${where}`).all();",
+    "db.prepare('SELECT * FROM users WHERE id = ' + id).get();",
+    "const sql = `SELECT ${x}`; db.prepare(sql).get();",
+    "const LIST = `SELECT ${x}`; db.prepare(LIST).get();",
+  ];
+  for (const src of planted) assert.notDeepEqual(sqlInterpolationProblems('server.js', src), [], src);
+  assert.notDeepEqual(sqlInterpolationProblems('db.js', 'function addColumn(table, column, ddl) {}\naddColumn(name, "x", "y");'), []);
+  const fine = [
+    "db.prepare('SELECT * FROM users WHERE id = ?').get(id);",
+    "db.prepare(`SELECT * FROM users ${mgr ? 'WHERE manager_id = ?' : ''}`).all();",
+    "db.prepare(`UPDATE lessons SET ${LESSON_FIELDS.map(f => f + '=?').join(',')} WHERE id = ?`).run();",
+    "const OWN_SQL = `SELECT 1`; database.prepare(OWN_SQL).all();",
+  ];
+  for (const src of fine) assert.deepEqual(sqlInterpolationProblems('server.js', src), [], src);
 });
 
 let ctx;

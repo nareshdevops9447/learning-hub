@@ -31,7 +31,8 @@ deactivate the seeded accounts before exposing the service** (see the [runbook](
 
 **Progress tracking (per user)**
 - Video resume: the last position is saved, and the next visit continues from there
-- Anti-skip: a video completes only after **90% real playback time**. The browser counts only continuous playback, and the server caps every heartbeat by the wall-clock time since the last one (allowing up to 2× speed). Seeking to the end or forging requests does not count.
+- Anti-skip: a video completes only after **90% real playback time**. The browser counts only continuous playback, and the server caps every heartbeat by the wall-clock time since the last one (allowing up to 2× speed, with no per-request grace, so sending beats faster gains nothing). Seeking to the end or forging requests does not count.
+- The 90% is measured against the **staff-set duration** of the lesson only; the duration a browser reports is ignored. A video lesson with no duration (legacy rows with `duration_sec = 0`) still saves resume position and watch time but cannot complete until staff set one.
 - Course % = completed lessons + passed assessments ÷ total items. This is recalculated on every change.
 - Last activity, due dates and overdue flags. A certificate is issued automatically at 100%.
 
@@ -175,7 +176,8 @@ The e2e suite needs no network: the seed video host is intercepted and served fr
 
 JSON in and out. Authenticated routes take `Authorization: Bearer <token>` (from `POST /api/auth/login`).
 Errors are `{ "error": "<message>" }` with the HTTP status. The existing course, lesson, quiz, report and
-appraisal routes are unchanged and live in `server/server.js`.
+appraisal routes are unchanged and live in `server/server.js`, except the lesson routes listed under
+"Video lessons and heartbeats" below.
 
 ### `GET /api/health`
 No auth. Used by the Docker `HEALTHCHECK` and the CI `docker` job. Never cached (`Cache-Control: no-store`).
@@ -231,6 +233,34 @@ Any logged-in user (**401** without a token). Items are sorted by `due_date` asc
 - `overdue`: own incomplete enrollment, due date before today.
 - `team_overdue`: managers only; an overdue incomplete enrollment of an active direct report (`users.manager_id`).
   Admins and instructors get only their own items.
+
+### `POST /api/enrollments` (changed, BUG-3)
+Admin, instructor, manager (own team only). Body `{ "user_ids": [4, 5], "course_id": 1, "due_date": "2026-12-31" }`.
+`user_ids` must be a non-empty array of positive integer ids; anything else (`"45"`, `{}`, `null`, `[]`, `["x"]`)
+returns **400** `user_ids must be a non-empty array of user ids` before any write.
+
+### Video lessons and heartbeats (LMS-16, LMS-20; changed)
+
+`POST /api/modules/:id/lessons` and `PUT /api/lessons/:id` (admin, instructor; learners get **403**) validate
+`duration_sec` on the resulting lesson. For `type: "video"` (the default type) it must be an integer from `1` to
+`86400` seconds; for other types it may be omitted (stored as `0`), and any value sent must be a non-negative integer.
+Strings (`"60"`), decimals (`12.5`) and `null` are refused, not converted. A `PUT` that leaves a legacy video at
+`duration_sec = 0` (for example a title-only edit) is refused too, so staff set the duration on their next edit.
+- **400** `Video lessons need a duration (duration_sec > 0)`; nothing is saved.
+
+`POST /api/lessons/:id/progress` (enrolled learner, after `GET /api/lessons/:id` starts the watch clock). Body
+`{ "position": 42.5, "watched_delta": 9.8 }`; a `duration` field is still accepted but ignored.
+- Credit per beat is `clamp(watched_delta, 0, 2.05 × seconds since the previous successful beat)`, so the total is
+  never more than 2.05× real time however often beats arrive. A failed beat does not move the clock.
+- Completion uses only `lessons.duration_sec` (90% of it). A heartbeat never writes to `lessons`.
+- **200**
+  ```json
+  { "watched_seconds": 90, "duration": 100, "completed": true, "just_completed": true,
+    "duration_required": false, "course_progress": { "progress": 50, "completed": 1, "total": 2, "completed_at": null } }
+  ```
+  `duration_required: true` (with `duration: 0`) means the lesson has no staff-set duration: position and capped
+  watch time are saved but it cannot complete. Once staff set a duration, the time already credited counts on the
+  next beat. `course_progress` is `null` unless this beat completed the lesson.
 
 ## Architecture
 

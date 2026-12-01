@@ -147,3 +147,22 @@ test('LMS-11: learners still cannot assign (403), unauthenticated gets 401', asy
   assert.equal((await call(null, 'POST', '/api/enrollments', { user_ids: [a.id], course_id: course.id })).status, 401);
   assert.equal(enrollment(a.id, course.id), undefined);
 });
+
+test('BUG-3: a non-array or empty user_ids, or a non-integer id, returns 400 and writes no enrollment (all roles)', async () => {
+  const { tokens, adminT } = await setup();
+  const course = (await call(adminT, 'POST', '/api/courses', { title: 'BUG-3 course', published: true })).data;
+  const a = await learner();
+  const count = () => db.prepare('SELECT COUNT(*) AS n FROM enrollments WHERE course_id = ?').get(course.id).n;
+  const BAD = [['"45" (seeded users 4 and 5)', '45'], ['{}', {}], ['null', null], ['[]', []], ['["x"]', ['x']], ['omitted', undefined],
+    ['a numeric string id', [a.id, String(a.id)]], ['0', [0]], ['1.5', [1.5]], ['-4', [-4]]];
+  for (const role of ['admin', 'instructor', 'manager']) {
+    for (const [label, user_ids] of BAD) {
+      const r = await call(tokens[role], 'POST', '/api/enrollments', { user_ids, course_id: course.id, due_date: '2026-12-31' });
+      assert.equal(r.status, 400, `${role}: user_ids ${label}`);
+      assert.equal(r.data.error, 'user_ids must be a non-empty array of user ids');
+      assert.equal(count(), 0, `${role}: user_ids ${label} wrote nothing`);
+    }
+  }
+  assert.equal((await call(tokens.manager, 'POST', '/api/enrollments', { user_ids: [a.id], course_id: course.id })).status, 200);
+  assert.equal(count(), 1);
+});
