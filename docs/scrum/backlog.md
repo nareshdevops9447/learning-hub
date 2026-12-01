@@ -11,14 +11,15 @@ If capacity runs short, LMS-3 is the scope to drop (it is last in order).
 | LMS-2 | Accepted | 5 |
 | LMS-7 | Accepted | 5 |
 | LMS-3 | Accepted | 5 |
-| LMS-1 | Accepted with conditions (AC1 accepted; AC2 and AC3 unverified until the first green GitHub Actions run) | 0 now; 3 when the conditions are met |
+| LMS-1 | Accepted (conditions met 2026-12-01, see LMS-1 condition check) | 3 |
+**Sprint 1 velocity: 18/18 points** (all four stories Accepted; LMS-1's conditions were met on CI on 2026-12-01).
 Sprint-close condition for all four (DoD #6): devops finalises the `CHANGELOG.md` 1.1.0 entry (drop "release candidate", remove the stale "notifications e2e in progress" known issue) and fixes the README image line (`node:22-alpine` → the pinned `node:22.23.5-alpine3.24`).
 
-**Proposed Sprint 2 goal:** Close the security and data-quality gaps found in Sprint 1 (sessions revoked on every password change, validated emails and due dates, fully parameterised SQL, automated dependency updates), prove the container and CI pipeline on a real run, and find out whether YouTube/Vimeo lessons can keep the anti-skip rule.
-Sprint 2 candidates (in order): LMS-1 conditions (carry-over, ~0 pts), LMS-9, LMS-8, LMS-11, LMS-10, LMS-12, LMS-13. About 11 points by PO guess; the team estimates at planning. Remaining capacity: LMS-6 once it has acceptance criteria (stakeholder question).
+**Proposed Sprint 2 goal:** Close the security and data-quality gaps found in Sprint 1 (sessions revoked on every password change, validated emails and due dates, fully parameterised SQL, automated dependency updates), keep the now-proven CI pipeline reliable and supported (Node 24-ready actions, no flaky browser install), and find out whether YouTube/Vimeo lessons can keep the anti-skip rule.
+Sprint 2 candidates (in order): LMS-9, LMS-8, LMS-11, LMS-10, LMS-12, LMS-15, LMS-14, LMS-13. About 13 points (the LMS-1 carry-over is closed, and the CI pipeline is now proven, so that part of the goal is done) by PO guess; the team estimates at planning. Remaining capacity: LMS-6 once it has acceptance criteria (stakeholder question).
 
 ### LMS-1: Health endpoint, Docker image and CI pipeline
-- **Type:** Tech debt · **Priority:** Must · **Estimate:** 3 · **Status:** Accepted with conditions (Sprint 1 review, 2026-11-30); not Done until the conditions below are met
+- **Type:** Tech debt · **Priority:** Must · **Estimate:** 3 · **Status:** Accepted (Done; conditions met 2026-12-01, was "Accepted with conditions" at the Sprint 1 review on 2026-11-30)
 - **As an** admin **I want** the LMS to run in a container with automated tests on every change **so that** releases are repeatable and safe.
 - **Acceptance criteria**
   1. Given the server is running, When `GET /api/health` is called without auth, Then it returns 200 `{ "status": "ok", "db": "ok" }`.
@@ -31,6 +32,12 @@ Sprint 2 candidates (in order): LMS-1 conditions (carry-over, ~0 pts), LMS-9, LM
   - AC3 **not verified**: `ci.yml` is correct on review (matrix 22.x and lts/*, `npm test`, pipefail fixed in M1), but it has never run, and the project is not yet a git repository with a GitHub remote.
   - **Decision:** not rejected and not split, because all the work is built and the remaining gap is evidence, not code. Points do not burn until the conditions are met.
   - **Conditions for Done:** (1) the first GitHub Actions run on the default branch is green for all three jobs (`test` x2, `e2e`, `docker`); (2) one deliberate red build (a failing test on a throwaway branch) shows CI fails, per the LMS-1 test plan AC3 (neg); (3) the README image line matches the pinned Dockerfile tag; (4) the CHANGELOG known-issue line is updated with the result. If (1) or (2) fails, the story goes back to Ready for Sprint 2 with a bug for the failing job.
+- **PO condition check (2026-12-01): Accepted, Done, 3 points burned.** Evidence was checked by the orchestrator through the GitHub API, and I cross-checked the repo files.
+  - (1) **Met.** First run on `main`, [46660659376](https://github.com/nareshdevops9447/learning-hub/actions/runs/46660659376) (commit `a2812b7`): all 4 jobs succeeded (`npm test` on Node 22.x, `npm test` on Node lts/*, `e2e`, `docker compose` with health and volume persistence; the user and the uploaded file survive `down`/`up`). This proves AC2 and AC3 (green path). A second run on `main`, 46661727634 (commit `9c86bea`), was also 4/4 green.
+  - (2) **Met.** On the throwaway branch `ci-failure-check`, run [46660815256](https://github.com/nareshdevops9447/learning-hub/actions/runs/46660815256): both `npm test` jobs failed, so CI fails the build on a test failure (AC3 negative case).
+  - (3) **Met.** README line 110 now names `node:22.23.5-alpine3.24`, which matches line 6 of the `Dockerfile`.
+  - (4) **Met.** The CHANGELOG known-issue section lists the run and job URLs, and "release candidate" is gone.
+  - Follow-ups: in the red-path run, the `e2e` job also failed at `npx playwright install --with-deps chromium`, before any test ran (cause unconfirmed, probably transient). This is logged as LMS-14. The actions' Node 20 runtime is deprecated, logged as LMS-15. The stakeholder will delete the remote `ci-failure-check` branch, because this environment got HTTP 403. Neither follow-up blocks acceptance: the green runs on `main` pass every job.
 - **Design notes (tech-lead):**
   - **Endpoint** `GET /api/health`: no auth. Runs `db.prepare('SELECT 1 AS ok').get()`. Success returns 200 `{ "status": "ok", "db": "ok" }`. If the query throws, return 503 `{ "status": "error", "db": "error" }` and do not log a stack per probe. Register it in `server/server.js` before the auth routes. `Cache-Control: no-store` is already set by `send()`.
   - **Schema:** none.
@@ -312,6 +319,25 @@ Sprint 2 candidates (in order): LMS-1 conditions (carry-over, ~0 pts), LMS-9, LM
   2. Given a Dependabot PR, When CI runs, Then all CI jobs run on it like any other PR.
   3. Given `package-lock.json` is committed, Then the CI `e2e` job uses `npm ci` instead of `npm install` (ADR-0001 follow-up, item 7).
 - **Notes / out of scope:** Source: Sprint 1 tech review m9 and ADR-0001 item 7. Depends on LMS-1 condition (repository on GitHub). Out of scope: auto-merge.
+
+### LMS-15: Move GitHub Actions to Node 24-compatible versions
+- **Type:** Tech debt · **Priority:** Should · **Estimate:** 1 (PO guess; team to confirm) · **Status:** New
+- **As an** admin **I want** the CI workflow to use action versions that run on a supported runtime **so that** CI does not break when GitHub removes the deprecated Node 20 action runtime.
+- **Acceptance criteria**
+  1. Given `.github/workflows/ci.yml`, Then every `uses:` action (for example `actions/checkout`, `actions/setup-node`, `actions/upload-artifact`) is pinned to a major version that runs on Node 24, and no action runs on Node 20.
+  2. Given a push to `main` after the change, When CI runs, Then all 4 jobs (`npm test` on 22.x and lts/*, `e2e`, `docker compose`) succeed, and the run annotations contain no Node 20 deprecation warning. The run URL is recorded in `CHANGELOG.md`.
+  3. Given the `test` matrix, Then it still tests the app on Node `22.x` and `lts/*`. This story changes the runtime of the actions only, not the Node version the app is tested on.
+- **Notes / out of scope:** Source: deprecation warning on the LMS-1 runs (2026-12-01). It overlaps with LMS-12: Dependabot `github-actions` updates keep the actions current after this one-off bump, and doing LMS-15 first keeps the first Dependabot PRs small. Out of scope: pinning actions to commit SHAs (possible later hardening).
+
+### LMS-14: Make the Playwright browser install step in CI reliable
+- **Type:** Tech debt · **Priority:** Should · **Estimate:** 2 (PO guess; team to confirm) · **Status:** New
+- **As a** team **we want** the CI `e2e` job to fail only when a test fails, not when the browser download or apt install fails **so that** a red build always means a real regression, and nobody learns to ignore red builds.
+- **Acceptance criteria**
+  1. Given the `e2e` job, When `npx playwright install --with-deps chromium` fails with a transient error, Then the step is retried, at least 2 retries with a back-off, before the job fails.
+  2. Given a second run with the same Playwright version (`package.json` pin), Then the Chromium browser binaries are restored from an `actions/cache` keyed on the OS and the Playwright version, and the download is skipped (visible in the log as a cache hit). OS packages (`--with-deps`) may still be installed.
+  3. Given the install step fails after all retries, Then the job fails with the step clearly named in the run, and test-result artifacts are not expected. The existing upload-on-failure step must not error because the directory is missing.
+  4. Given the change, When CI runs on `main` twice in a row, Then the `e2e` job is green both times, and the second run shows the cache hit. Run URLs are recorded in `CHANGELOG.md`.
+- **Notes / out of scope:** Source: LMS-1 red-path run [46660815256](https://github.com/nareshdevops9447/learning-hub/actions/runs/46660815256), where `e2e` failed at the install step before any test ran. The cause is unconfirmed (job logs need auth) and probably transient. As a first task, devops reads that job log and notes the cause in this item; if it is a real defect rather than flakiness, raise a Bug instead. Out of scope: a prebuilt Playwright container image, and retrying failed tests (`retries` hides real flakiness).
 
 ### LMS-13: Spike: can YouTube/Vimeo lessons keep the server-capped anti-skip rule?
 - **Type:** Spike · **Priority:** Should · **Estimate:** 2 (timebox) · **Status:** New
