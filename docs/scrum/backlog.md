@@ -15,8 +15,20 @@ If capacity runs short, LMS-3 is the scope to drop (it is last in order).
 **Sprint 1 velocity: 18/18 points** (all four stories Accepted; LMS-1's conditions were met on CI on 2026-12-01).
 Sprint-close condition for all four (DoD #6): devops finalises the `CHANGELOG.md` 1.1.0 entry (drop "release candidate", remove the stale "notifications e2e in progress" known issue) and fixes the README image line (`node:22-alpine` → the pinned `node:22.23.5-alpine3.24`).
 
-**Proposed Sprint 2 goal:** Close the security and data-quality gaps found in Sprint 1 (sessions revoked on every password change, validated emails and due dates, fully parameterised SQL, automated dependency updates), keep the now-proven CI pipeline reliable and supported (Node 24-ready actions, no flaky browser install), and find out whether YouTube/Vimeo lessons can keep the anti-skip rule.
-Sprint 2 candidates (in order): LMS-9, LMS-8, LMS-11, LMS-10, LMS-12, LMS-15, LMS-14, LMS-13. About 13 points (the LMS-1 carry-over is closed, and the CI pipeline is now proven, so that part of the goal is done) by PO guess; the team estimates at planning. Remaining capacity: LMS-6 once it has acceptance criteria (stakeholder question).
+## Sprint 2 (hardening) · capacity 20 · committed 13 points
+**Sprint 2 goal (approved by the stakeholder, 2026-12-01):** Close the security and data-quality gaps found in Sprint 1 (sessions revoked on every password change, validated emails and due dates, fully parameterised SQL, automated dependency updates), keep the now-proven CI pipeline reliable and supported (Node 24-ready actions, no flaky browser install), and find out whether YouTube/Vimeo lessons can keep the anti-skip rule.
+
+**Committed (in order):** LMS-9 (2), LMS-8 (1), LMS-11 (2), LMS-10 (2), LMS-15 (1), LMS-14 (2), LMS-12 (1), LMS-13 (2, timebox) = **13 points**. Estimates are PO guesses, which the tech lead confirms at planning. The 7 points of spare capacity are left unused on purpose: Sprint 3 features are **not** pulled in (stakeholder decision).
+- **Order note:** LMS-15, LMS-14 and LMS-12 all edit `.github/workflows/ci.yml`, so they must run one after another in that order (rule: no parallel edits of the same file). Doing LMS-15 first keeps the first Dependabot PRs small.
+- **Drop candidate** if capacity runs short: LMS-12 (it is last among the build items and nothing depends on it).
+- **PO-side Ready:** every item has a persona, a benefit, Given/When/Then criteria and no open stakeholder questions. Before the board starts, the tech lead adds a design note to each item, and the UX designer adds a short UX note for the two items with UI (LMS-10, LMS-11).
+
+**Stakeholder decisions (2026-12-01):**
+1. **Scope:** Sprint 2 is the hardening set above. Sprint 3 is features: LMS-4 (YouTube/Vimeo lessons, only if LMS-13 says go), LMS-6 (question bank), LMS-5 (learning paths). Together they finish the backlog.
+2. **LMS-11:** due dates in the past are **allowed** when assigning, and they show as overdue straight away. Only malformed or impossible dates (not a real `YYYY-MM-DD`) are rejected with 400.
+3. **Delivery:** one branch and one PR per sprint (Sprint 2: branch `sprint-2`).
+4. **LMS-12:** the repo is `nareshdevops9447/learning-hub`, and the Dependabot config is a file in the repo (`.github/dependabot.yml`). A committed `package-lock.json` must not break the zero-runtime-dependency rule: `dependencies` stays empty, and `playwright` is the only devDependency.
+5. **LMS-14/15:** CI is green on `main`. LMS-14's root cause (the Playwright install failure in one run) cannot be read from the logs without auth, so a mitigation (retry plus cache) is accepted instead of a root-cause fix.
 
 ### LMS-1: Health endpoint, Docker image and CI pipeline
 - **Type:** Tech debt · **Priority:** Must · **Estimate:** 3 · **Status:** Accepted (Done; conditions met 2026-12-01, was "Accepted with conditions" at the Sprint 1 review on 2026-11-30)
@@ -275,59 +287,64 @@ Sprint 2 candidates (in order): LMS-9, LMS-8, LMS-11, LMS-10, LMS-12, LMS-15, LM
     3. UTC "today" vs the user's local date can be off by one near midnight. This is accepted per the Notes.
 
 ### LMS-9: Admin password change revokes the user's sessions and clears the lock
-- **Type:** Story · **Priority:** Must · **Estimate:** 2 (PO guess; team to confirm) · **Status:** New
+- **Type:** Story · **Priority:** Must · **Estimate:** 2 (PO guess; tech lead to confirm) · **Status:** Ready (committed to Sprint 2)
 - **As an** admin **I want** a password I set for a user to sign out every existing session of that user **so that** changing the password of a compromised account actually locks the attacker out.
 - **Acceptance criteria**
-  1. Given a user with an active session, When an admin calls `PUT /api/users/:id` with a new `password`, Then the user's old bearer token gets 401 on `GET /api/me`, and the new password works for login.
-  2. Given a locked user (or one with 1–4 failed attempts), When an admin sets a new password, Then `locked` is false and the failed-attempt count is 0.
-  3. Given an admin changes their **own** password through `PUT /api/users/:id`, Then their current session stays valid and all their other sessions are revoked.
-  4. Given `PUT /api/users/:id` without `password` (e.g. name or role change), Then no session is revoked and the lock is unchanged.
-- **Notes / out of scope:** Source: Sprint 1 tech review m4, ADR-0003 risk 3. Same transaction pattern as `POST /api/auth/reset`. Out of scope: revoking sessions on role change or deactivation (deactivation is already enforced per request).
+  1. Given a user with two active sessions (two logins), When an admin calls `PUT /api/users/:id` with `{ "password": "<6+ chars>" }`, Then it returns 200, **both** old bearer tokens get 401 on `GET /api/me`, the new password logs in (200), and the old password gets 401.
+  2. Given a user who is locked (5 failed logins) or has 1–4 failed attempts, When an admin sets a new password, Then `GET /api/users` shows `locked: false` for that user, the failed-attempt count in the DB is 0, and the user can log in at once with the new password (200, not 423).
+  3. Given an admin with two sessions (A and B), When they change their **own** password with session A, Then session A still gets 200 on `GET /api/me` and session B gets 401.
+  4. Given `PUT /api/users/:id` without `password`, or with `password` set to `""` or `null` (e.g. a name or role change), Then no session is revoked (the user's token still gets 200 on `GET /api/me`), the password is unchanged, and the lock and failed-attempt count are unchanged.
+  5. Given `PUT /api/users/:id` with a non-empty `password` shorter than 6 characters, Then it returns 400 `Password must be at least 6 characters`, and nothing in the request is saved: other fields in the same body, the password, the sessions and the lock all stay as they were.
+  6. Given the password change, the session revocation and the lock clear, Then they happen in one transaction: if any part fails, none of it is applied (the tech lead confirms this in review; no fault-injection test is required).
+  7. Given an unknown user id, Then an admin gets 404 `User not found`. Given a non-admin, Then the call returns 403 (unchanged behaviour, covered by a test).
+- **Notes / out of scope:** Source: Sprint 1 tech review m4, ADR-0003 risk 3. Same transaction pattern as `POST /api/auth/reset`. AC5 adds the same 6-character rule that register and reset already use; today `PUT` accepts any length. Tests go in `test/auth.test.js` or a new `test/users.test.js` (tech lead decides), using fresh users created with `POST /api/users`, never the seeded accounts. API only: the Edit user form needs no change, but its existing e2e journeys must stay green. Out of scope: revoking sessions on role change or deactivation (deactivation is already enforced on every request), and a self-service "change my password" screen.
 
 ### LMS-8: Bind the manager scope as a SQL parameter in the dashboard and course report
-- **Type:** Tech debt · **Priority:** Should · **Estimate:** 1 (PO guess; team to confirm) · **Status:** New
+- **Type:** Tech debt · **Priority:** Should · **Estimate:** 1 (PO guess; tech lead to confirm) · **Status:** Ready (committed to Sprint 2)
 - **As a** team **we want** every SQL statement to use bound parameters **so that** the engineering rule in `CLAUDE.md` holds everywhere and nobody copies an unsafe pattern.
 - **Acceptance criteria**
-  1. Given `server/server.js`, When it is searched for SQL built by string concatenation with a user id (the dashboard manager scope and the course-report manager scope, tech review m3), Then none remain; both use `?` with `req.user.id` bound.
-  2. Given a manager, When they call `GET /api/dashboard` and `GET /api/reports/courses/:id`, Then they see exactly their direct reports, as before (existing tests stay green, plus one test per route asserting a non-report is absent).
-- **Notes / out of scope:** Source: Sprint 1 tech review m3. Same fix pattern as m1 in `GET /api/users`. No behaviour change.
+  1. Given `server/*.js`, When an automated test reads the source, Then there is no SQL built by concatenating a value: no match for `/'\s*\+\s*Number\(/` and no `manager_id = ' +`. The two known cases (the dashboard manager scope at `server/server.js:256` and the course-report manager scope at `:580`, tech review m3) use `?` with `req.user.id` bound. Interpolating code constants (such as table and column names in `addColumn`) is allowed.
+  2. Given a manager with one direct report and one learner who is not their report, both enrolled in the same course, When the manager calls `GET /api/dashboard`, Then the team figures include the report and not the non-report.
+  3. Given the same data, When the manager calls `GET /api/reports/courses/:id`, Then `learners` contains the report and not the non-report.
+  4. Given an admin or instructor, When they call the same two routes, Then they still see all learners (unchanged behaviour). Existing tests stay green.
+- **Notes / out of scope:** Source: Sprint 1 tech review m3. Same fix pattern as m1 in `GET /api/users`. No behaviour change and no UI change. Out of scope: a general SQL linter.
 
 ### LMS-11: Validate due dates when assigning courses
-- **Type:** Story · **Priority:** Should · **Estimate:** 2 (PO guess; team to confirm) · **Status:** New
+- **Type:** Story · **Priority:** Should · **Estimate:** 2 (PO guess; tech lead to confirm) · **Status:** Ready (committed to Sprint 2; UX note pending, see the Sprint 2 header)
 - **As a** manager **I want** an invalid due date rejected when I assign training **so that** reminders and overdue reports never silently miss an assignment.
 - **Acceptance criteria**
-  1. Given `POST /api/enrollments` with `due_date` that is not a real calendar date in `YYYY-MM-DD` (e.g. `2026-13-01`, `2026-02-30`, `next friday`), Then it returns 400 `Due date must be a valid date (YYYY-MM-DD)` and no enrollment is created or changed.
-  2. Given `due_date` omitted, null or empty, Then the enrollment has no due date (unchanged behaviour).
-  3. Given a valid date in the past, Then it is accepted (assigning already-overdue compliance training is legitimate) and the learner immediately gets an `overdue` notification.
-  4. Given the assignment form in the UI, Then it uses a date input and shows the API error inline.
-- **Notes / out of scope:** Source: LMS-3 design risk 1 (free-text `due_date` yields no notification). Out of scope: cleaning invalid dates already stored (QA to check whether any exist in the demo seed).
+  1. Given `POST /api/enrollments` with a `due_date` that is not a real calendar date in exactly `YYYY-MM-DD` format, When it is called by an admin, instructor or manager, Then it returns 400 `Due date must be a valid date (YYYY-MM-DD)`. Each of these must be rejected: `2026-13-01`, `2026-02-30`, `2027-02-29`, `2026-1-5`, `2026/12/01`, `01-12-2026`, `2026-12-01T00:00`, ` 2026-12-01` (leading space), `next friday`, the number `20261201`, `true`, an array and an object.
+  2. Given a rejected `due_date`, Then **no** enrollment is created or changed for **any** of the `user_ids` in the request, including existing enrollments whose `due_date` would otherwise have been overwritten.
+  3. Given a valid date such as `2028-02-29` (leap day) or `2026-12-31`, Then it returns 200 and the enrollment's `due_date` is stored exactly as sent.
+  4. Given `due_date` omitted, `null` or `""`, Then it returns 200 and the enrollment has no due date (unchanged behaviour). Re-assigning an existing enrollment with an empty date clears its due date (unchanged behaviour).
+  5. Given a valid date **in the past** (stakeholder decision 2026-12-01), Then it returns 200, the learner's `GET /api/notifications` immediately contains an `overdue` item for that course, and the course report shows the learner as overdue.
+  6. Given the "Assign learners" form on the course report page, Then the due-date field is a native date input with a programmatically linked label (`getByLabel('Due date (optional)')` finds it), and the form is still usable at 375px in light and dark mode.
+  7. Given the API returns 400 for the due date (an e2e test may force this with request interception, because Chromium's date input cannot produce an invalid value), Then the message `Due date must be a valid date (YYYY-MM-DD)` appears inline under the field, the input gets `aria-invalid="true"` and `aria-describedby` pointing at the message, focus moves to the input, no "Assigned" toast is shown, and the learner selection is kept.
+- **Notes / out of scope:** Source: LMS-3 design risk 1 (a free-text `due_date` yields no notification). Existing code: `POST /api/enrollments` in `server/server.js` and `#assignForm` in `public/app.js` (it is already a date input, but its label is not linked; see retro action item 8). Validate before the transaction, and reuse the inline-error pattern from the LMS-7 reset page. Out of scope: cleaning invalid dates already stored (QA checks whether any exist in the demo seed and reports it at review), a minimum or maximum year, and editing a due date from the transcript page.
 
 ### LMS-10: Validate email format on registration and user create/edit
-- **Type:** Story · **Priority:** Should · **Estimate:** 2 (PO guess; team to confirm) · **Status:** New
-- **As an** admin **I want** invalid email addresses rejected **so that** every account can sign in and reset hints and future email delivery work.
+- **Type:** Story · **Priority:** Should · **Estimate:** 2 (PO guess; tech lead to confirm) · **Status:** Ready (committed to Sprint 2; UX note pending, see the Sprint 2 header)
+- **As an** admin **I want** invalid email addresses rejected **so that** every account can sign in, and reset hints and future email delivery work.
 - **Acceptance criteria**
-  1. Given `POST /api/auth/register`, `POST /api/users` or `PUT /api/users/:id` with an email that is not `local@domain` (no `@`, empty local part or domain, spaces, longer than 254 characters), Then the API returns 400 `Enter a valid email address` and nothing is stored.
-  2. Given a valid email with upper-case letters or surrounding spaces, Then it is stored trimmed and lower-cased, and login with any letter case works.
-  3. Given the Add/Edit user form and the register form, When the email is invalid, Then an inline field error is shown (UX pattern from LMS-7 reset page: `aria-invalid` + `aria-describedby`).
-- **Notes / out of scope:** Source: Sprint 1 tech review m8 (`emailHint` assumes `@`). Existing seeded accounts are valid. Decision needed from tech lead: whether existing mixed-case emails in a live DB need a migration (open point for refinement, not for the stakeholder). Out of scope: checking that the mailbox exists.
-
-### LMS-12: Automated dependency updates (Dependabot) and a committed lockfile
-- **Type:** Tech debt · **Priority:** Should · **Estimate:** 1 (PO guess; team to confirm) · **Status:** New
-- **As an** admin **I want** the base image, the test tooling and the CI actions kept up to date automatically **so that** security fixes reach us without anyone remembering to check.
-- **Acceptance criteria**
-  1. Given `.github/dependabot.yml`, Then it opens weekly update PRs for `docker` (the pinned `node:22.x-alpine` image), `npm` (devDependency `playwright`) and `github-actions`.
-  2. Given a Dependabot PR, When CI runs, Then all CI jobs run on it like any other PR.
-  3. Given `package-lock.json` is committed, Then the CI `e2e` job uses `npm ci` instead of `npm install` (ADR-0001 follow-up, item 7).
-- **Notes / out of scope:** Source: Sprint 1 tech review m9 and ADR-0001 item 7. Depends on LMS-1 condition (repository on GitHub). Out of scope: auto-merge.
+  *Rule: after trimming, an email is valid if it is at most 254 characters long and matches `^[^\s@]+@[^\s@]+\.[^\s@]+$` (exactly one `@`, a non-empty local part, and a domain with at least one dot and no spaces).*
+  1. Given `POST /api/auth/register` or `POST /api/users` (admin) with an invalid email, Then it returns 400 `Enter a valid email address` and no user is created. Each of these must be rejected: `ana`, `@lms.local`, `ana@`, `ana@lms`, `ana @lms.local`, `ana@lms .local`, `a@b@lms.local`, a 255-character address, the number `5`, and an array. A missing or empty email keeps today's "required" message.
+  2. Given a valid email with upper-case letters and/or surrounding spaces (e.g. `"  Ana.Silva+x@LMS.Local "`), Then the user is created with the email stored as `ana.silva+x@lms.local`, and the response and `GET /api/users` show that value.
+  3. Given an account whose email is stored in lower case, When `POST /api/auth/login` is called with any letter case and surrounding spaces (e.g. ` LEARNER@LMS.LOCAL `), Then login succeeds. Lockout (LMS-7) counts these attempts against the same account.
+  4. Given a live database that already holds a mixed-case email (a test may insert one straight into the DB), Then that user can still log in with any letter case, and registering or creating the same address in another case returns 409 (`Email already registered` / `Email already exists`). The tech lead decides the mechanism (a case-insensitive comparison or an idempotent migration in `server/db.js`) and records it in the design note.
+  5. Given registering or creating an email that differs from an existing one only in case or spaces, Then it returns 409 and no user is created.
+  6. Given the register form or the admin "Add user" form with an invalid email, When the user submits, Then no API call is made, the message `Enter a valid email address` appears inline under the email field, the field gets `aria-invalid="true"` and `aria-describedby` pointing at the message, and focus moves to the field. The form uses `novalidate`, so the browser's own bubble does not replace the inline message. A 400 from the API is shown the same way.
+  7. Given both forms with the error showing, Then they work at 375px in light and dark mode, and the email field can be found with `getByLabel('Email')`.
+- **Notes / out of scope:** Source: Sprint 1 tech review m8 (`emailHint` assumes `@`). The seeded accounts are already valid and lower case. Existing code: `POST /api/auth/register`, `POST /api/users` and `POST /api/auth/login` in `server/server.js`; `renderLogin` and the People user form in `public/app.js`. The inline-error pattern comes from the LMS-7 reset page. **`PUT /api/users/:id` is out of scope:** it cannot change an email today, and the Edit form shows the email as disabled, so there is nothing to validate. Also out of scope: changing an email after creation, checking that the mailbox exists, and internationalised (IDN) domains.
 
 ### LMS-15: Move GitHub Actions to Node 24-compatible versions
-- **Type:** Tech debt · **Priority:** Should · **Estimate:** 1 (PO guess; team to confirm) · **Status:** New
+- **Type:** Tech debt · **Priority:** Should · **Estimate:** 1 (PO guess; tech lead to confirm) · **Status:** Ready (committed to Sprint 2)
 - **As an** admin **I want** the CI workflow to use action versions that run on a supported runtime **so that** CI does not break when GitHub removes the deprecated Node 20 action runtime.
 - **Acceptance criteria**
-  1. Given `.github/workflows/ci.yml`, Then every `uses:` action (for example `actions/checkout`, `actions/setup-node`, `actions/upload-artifact`) is pinned to a major version that runs on Node 24, and no action runs on Node 20.
-  2. Given a push to `main` after the change, When CI runs, Then all 4 jobs (`npm test` on 22.x and lts/*, `e2e`, `docker compose`) succeed, and the run annotations contain no Node 20 deprecation warning. The run URL is recorded in `CHANGELOG.md`.
-  3. Given the `test` matrix, Then it still tests the app on Node `22.x` and `lts/*`. This story changes the runtime of the actions only, not the Node version the app is tested on.
-- **Notes / out of scope:** Source: deprecation warning on the LMS-1 runs (2026-12-01). It overlaps with LMS-12: Dependabot `github-actions` updates keep the actions current after this one-off bump, and doing LMS-15 first keeps the first Dependabot PRs small. Out of scope: pinning actions to commit SHAs (possible later hardening).
+  1. Given `.github/workflows/ci.yml`, Then every `uses:` action (today `actions/checkout`, `actions/setup-node` and `actions/upload-artifact`, plus `actions/cache` if LMS-14 adds it) is pinned to a major version whose `action.yml` declares `runs.using: node24`. Devops records each action's minimum major, and the source checked, in the design note.
+  2. Given that list, When `npm test` runs, Then an automated test reads `ci.yml` and fails if any `uses:` line names a listed action below its minimum major, or names an action that is not on the list.
+  3. Given the sprint PR (branch `sprint-2`), When CI runs on it, Then all 4 jobs (`npm test` on 22.x and lts/*, `e2e`, `docker compose`) succeed, and the run's annotations contain no "Node.js 20 actions are deprecated" warning. The run URL is recorded in `CHANGELOG.md`.
+  4. Given the `test` matrix, Then it still tests the app on Node `22.x` and `lts/*`, and the `e2e` job still uses Node `22.x`. This story changes the runtime of the actions only, not the Node version the app is tested on.
+- **Notes / out of scope:** Source: the deprecation warning on the LMS-1 runs (2026-12-01). AC3 uses the PR run, not a `main` run, because delivery is one PR per sprint; the first run on `main` after the merge is recorded as well when it happens. Overlaps with LMS-12: Dependabot `github-actions` updates keep the actions current after this one-off bump. Edit order on `ci.yml`: LMS-15, then LMS-14, then LMS-12. Out of scope: pinning actions to commit SHAs (possible later hardening).
 
 ### LMS-14: Make the Playwright browser install step in CI reliable
 - **Type:** Tech debt · **Priority:** Should · **Estimate:** 2 (PO guess; team to confirm) · **Status:** New
