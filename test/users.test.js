@@ -321,17 +321,24 @@ test('LMS-10 migration: trims stored emails, leaves colliding rows alone, startu
   const dup = ins.run(' DUP@x.test').lastInsertRowid;              // would collide with dup@x.test (case-insensitive)
   const twoA = ins.run(' two@x.test').lastInsertRowid;             // two untrimmed variants of the same address
   const twoB = ins.run('TWO@x.test  ').lastInsertRowid;
+  const tab = ins.run('\ttab@x.test\r\n').lastInsertRowid;           // QA T4: tab/CR/LF padding, not just spaces
+  const mixed = ins.run(' \n mix@x.test\t ').lastInsertRowid;
+  const wsDup = ins.run('\tDUP@x.test').lastInsertRowid;             // whitespace variant colliding with dup@x.test
   // Re-import db.js on the same LMS_DB in a child process, as a restart of the server would.
   const runDbJs = () => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', "await import('./server/db.js')"],
     { env: { ...process.env, LMS_DB: dbFile }, cwd: path.resolve(import.meta.dirname, '..'), encoding: 'utf8' });
   const first = runDbJs();
   assert.equal(first.status, 0, first.stderr);
-  assert.match(first.stderr, /LMS-10: 3 user email\(s\) with surrounding spaces left untrimmed/);
+  assert.match(first.stderr, /LMS-10: 4 user email\(s\) with surrounding whitespace left untrimmed/);
   assert.doesNotMatch(first.stderr, /x\.test/, 'no addresses logged');
-  const emails = () => Object.fromEntries([pad, keep, dup, twoA, twoB].map(id => [id, userRow(id).email]));
-  assert.deepEqual(emails(), { [pad]: 'pad@x.test', [keep]: 'dup@x.test', [dup]: ' DUP@x.test', [twoA]: ' two@x.test', [twoB]: 'TWO@x.test  ' });
+  const ids = [pad, keep, dup, twoA, twoB, tab, mixed, wsDup];
+  const emails = () => Object.fromEntries(ids.map(id => [id, userRow(id).email]));
+  assert.deepEqual(emails(), { [pad]: 'pad@x.test', [keep]: 'dup@x.test', [dup]: ' DUP@x.test', [twoA]: ' two@x.test', [twoB]: 'TWO@x.test  ',
+    [tab]: 'tab@x.test', [mixed]: 'mix@x.test', [wsDup]: '\tDUP@x.test' });
+  assert.equal((await loginRes(' TAB@x.test ', 'x')).status, 401, 'trimmed legacy row is found by login (wrong password, not unknown)');
+  assert.equal(userRow(tab).failed_logins, 1);
   const snapshot = emails();
   assert.equal(runDbJs().status, 0);
   assert.deepEqual(emails(), snapshot, 're-run is a no-op');
-  db.prepare('DELETE FROM users WHERE id IN (?,?,?,?,?)').run(pad, keep, dup, twoA, twoB);
+  db.prepare(`DELETE FROM users WHERE id IN (${ids.map(() => '?').join(',')})`).run(...ids);
 });

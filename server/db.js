@@ -172,14 +172,16 @@ CREATE TABLE IF NOT EXISTS password_resets (
 );
 CREATE INDEX IF NOT EXISTS idx_password_resets_user ON password_resets(user_id);
 `);
-// LMS-10: trim surrounding spaces from stored emails (the API never trimmed). Case needs no migration: the column is
+// LMS-10: trim surrounding whitespace from stored emails (the API never trimmed). Case needs no migration: the column is
 // COLLATE NOCASE. A row is left untouched if any other row trims to the same address (case-insensitively), so startup
 // never hits the UNIQUE index, also when two rows are both untrimmed variants. Re-running is a no-op.
-db.exec(`UPDATE users SET email = trim(email)
-  WHERE email <> trim(email)
-    AND NOT EXISTS (SELECT 1 FROM users o WHERE o.id <> users.id AND trim(o.email) = trim(users.email) COLLATE NOCASE)`);
-const untrimmed = db.prepare('SELECT COUNT(*) AS n FROM users WHERE email <> trim(email)').get().n;
-if (untrimmed) console.warn(`LMS-10: ${untrimmed} user email(s) with surrounding spaces left untrimmed because the trimmed address is already in use`);
+// SQLite's one-argument trim() strips only spaces; WS is the ASCII whitespace JS String#trim() strips at write time.
+const WS = `' ' || char(9) || char(10) || char(11) || char(12) || char(13)`;
+db.exec(`UPDATE users SET email = trim(email, ${WS})
+  WHERE email <> trim(email, ${WS})
+    AND NOT EXISTS (SELECT 1 FROM users o WHERE o.id <> users.id AND trim(o.email, ${WS}) = trim(users.email, ${WS}) COLLATE NOCASE)`);
+const untrimmed = db.prepare(`SELECT COUNT(*) AS n FROM users WHERE email <> trim(email, ${WS})`).get().n;
+if (untrimmed) console.warn(`LMS-10: ${untrimmed} user email(s) with surrounding whitespace left untrimmed because the trimmed address is already in use`);
 
 // ---------- password helpers ----------
 export function hashPassword(pw) {
