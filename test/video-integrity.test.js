@@ -31,6 +31,7 @@ after(() => server.close());
 
 const MSG = 'Video lessons need a duration (duration_sec > 0)';
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const FLOAT_EPS = 1e-9; // rounding of summed per-beat caps (seconds); far below 1 ms of playback
 
 /**
  * A published, non-sequential course with one video lesson per entry in `durations` plus a text lesson, created by
@@ -87,7 +88,7 @@ test('LMS-20 AC2: whatever the beat frequency (bursts, concurrency, pauses), tot
     assert.ok(rs.every(r => r.status === 200));
     const credited = lp(leo, v).watched_seconds;
     const wall = (Date.now() - t0) / 1000;
-    assert.ok(credited <= 2.05 * wall, `credited ${credited}s after ${wall}s`);
+    assert.ok(credited <= 2.05 * wall + FLOAT_EPS, `credited ${credited}s after ${wall}s`);
     await sleep(pause);
   }
 });
@@ -111,12 +112,16 @@ test('LMS-20 AC4: two concurrent heartbeats are together credited no more than o
   const { videos: [v] } = await course([600]);
   await open(leo, v);
   backdate(leo, v, 10);
-  const since = Date.now() - 10000;
+  // Measure elapsed on the server's own clock: from the backdated last_report_at to the one the later beat stored.
+  // (A test-side Date.now() taken after backdate() can be 1 ms later than the stored value, which made this flaky.)
+  const since = lp(leo, v).last_report_at;
   const rs = await Promise.all([beat(leo, v, { position: 30, watched_delta: 30 }), beat(leo, v, { position: 30, watched_delta: 30 })]);
   assert.ok(rs.every(r => r.status === 200));
-  const elapsed = (Date.now() - since) / 1000;
-  const credited = lp(leo, v).watched_seconds;
-  assert.ok(credited <= 2.05 * elapsed, `two concurrent beats credited ${credited}s for ${elapsed}s (one beat may claim ${2.05 * elapsed}s)`);
+  const after = lp(leo, v);
+  const elapsed = (after.last_report_at - since) / 1000;
+  const credited = after.watched_seconds;
+  // FLOAT_EPS only absorbs floating-point rounding of a sum of two products against one product.
+  assert.ok(credited <= 2.05 * elapsed + FLOAT_EPS, `two concurrent beats credited ${credited}s for ${elapsed}s (one beat may claim ${2.05 * elapsed}s)`);
   assert.ok(credited >= 20.5, 'the first beat still claims the full elapsed time');
 });
 
