@@ -261,9 +261,8 @@ describe('LMS-16 AC8: lesson editor Duration field', () => {
     await closePage(f.page);
   });
 
-  // BUG-4 (docs/qa/bugs.md): reported as TODO so it is visible in every run without turning the suite red.
-  // Remove the todo option once the frontend fix lands; the test must then pass as a normal test.
-  test('AC8: a value typed while a slow probe is running is not overwritten when the probe finishes', { todo: 'BUG-4 open (frontend)' }, async () => {
+  // BUG-4 regression (docs/qa/bugs.md, fixed by frontend T24).
+  test('BUG-4: a value typed while a slow probe is running is kept when the probe finishes, and is what is saved', async () => {
     const ctx = await makeCourse('LMS-16 AC8 slow probe');
     const f = await openEditor(DESKTOP, ctx);
     const SLOW = FIXTURE_URL.replace('T20Fixture', 'T20Slow');
@@ -276,10 +275,15 @@ describe('LMS-16 AC8: lesson editor Duration field', () => {
     await f.setUrl(SLOW);
     await f.status.filter({ hasText: 'Reading the length from the video' }).waitFor();
     await f.duration.fill('4:30');   // the instructor types the real length before the probe answers
-    await waitUntil(async () => !/Reading/.test(await f.status.innerText()) || (await f.duration.inputValue()) !== '4:30',
-      { timeout: 12000, message: 'slow probe finished' });
-    await new Promise(r => setTimeout(r, 2500));
-    assert.equal(await f.duration.inputValue(), '4:30', 'typed value must win over a late probe result');
+    assert.match(await f.status.innerText(), /Reading the length from the video/, '"Reading…" stays while the probe runs');
+    await f.status.filter({ hasText: 'Kept the length you typed. The video reports 0:16.' }).waitFor({ timeout: 12000 });
+    assert.equal(await f.duration.inputValue(), '4:30', 'typed value wins over a late probe result');
+    assert.equal(await f.duration.getAttribute('aria-invalid'), null);
+    await f.save.click();
+    await f.page.locator('.item', { hasText: 'Slow probe' }).waitFor();
+    const l = (await lessonsOf(ctx.module, ctx.course)).find(x => x.title === 'Slow probe');
+    assert.equal(lessonRow(l.id).duration_sec, 270, 'saved duration_sec equals the typed field value');
+    await assertClean(f.page);
     await closePage(f.page);
   });
 });

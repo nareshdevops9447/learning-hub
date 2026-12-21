@@ -1117,14 +1117,24 @@ on('/admin/course/:id', async (view, id) => {
         : n < 1 || n > MAX_DURATION ? 'Between 1 second and 24 hours.'
         : `Will be saved as ${n.toLocaleString()} seconds (${fmtDuration(n)}).`;
     };
-    dur.addEventListener('input', () => { autoFilled = false; setFieldError(dur, 'lfDurErr', ''); durStatus.textContent = ''; showParsed(); });
+    let probing = false, typedDuringProbe = false;
+    dur.addEventListener('input', () => {
+      autoFilled = false; setFieldError(dur, 'lfDurErr', ''); showParsed();
+      if (probing) typedDuringProbe = true; else durStatus.textContent = '';   // keep "Reading…" visible while a probe runs
+    });
     const prefill = async (url) => {
       const seq = ++probeSeq;
+      probing = false;
       if (!url) return;
+      probing = true; typedDuringProbe = false;
       durStatus.textContent = 'Reading the length from the video…';
       const secs = await probeDuration(url).catch(() => 0);
       if (seq !== probeSeq || !f.isConnected) return;   // a newer URL won, or the form was closed
-      if (secs > 0) {
+      probing = false;
+      // BUG-4: a value the instructor typed while the probe ran always wins over the late probe result.
+      if (typedDuringProbe && dur.value.trim()) {
+        durStatus.textContent = secs > 0 ? `Kept the length you typed. The video reports ${fmtDuration(secs)}.` : '';
+      } else if (secs > 0) {
         dur.value = fmtDuration(secs); autoFilled = true; setFieldError(dur, 'lfDurErr', '');
         durStatus.textContent = 'Filled in from the video. Check it before saving.';
       } else {
