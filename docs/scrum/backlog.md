@@ -15,7 +15,7 @@ If capacity runs short, LMS-3 is the scope to drop (it is last in order).
 **Sprint 1 velocity: 18/18 points** (all four stories Accepted; LMS-1's conditions were met on CI on 2026-12-01).
 Sprint-close condition for all four (DoD #6): devops finalises the `CHANGELOG.md` 1.1.0 entry (drop "release candidate", remove the stale "notifications e2e in progress" known issue) and fixes the README image line (`node:22-alpine` → the pinned `node:22.23.5-alpine3.24`).
 
-## Sprint 2 (hardening) · capacity 20 · committed 19 points
+## Sprint 2 (hardening) · capacity 20 · committed 19 points · **velocity 14 burned, 19 after the CI conditions in the Sprint 2 review below**
 **Sprint 2 goal (approved by the stakeholder, 2026-12-01):** Close the security and data-quality gaps found in Sprint 1 (sessions revoked on every password change, validated emails and due dates, fully parameterised SQL, automated dependency updates), keep the now-proven CI pipeline reliable and supported (Node 24-ready actions, no flaky browser install), and find out whether YouTube/Vimeo lessons can keep the anti-skip rule.
 
 **Committed (in order):** LMS-9 (2), LMS-8 (1), LMS-11 (2), LMS-10 (3), LMS-15 (1), LMS-14 (2), LMS-12 (2), LMS-13 (2, timebox), LMS-20 (1, Critical bug added mid-sprint), LMS-16 (3, bug added mid-sprint) = **19 points**. Estimates were confirmed by the tech lead at planning: LMS-10 was raised from 2 to 3 and LMS-12 from 1 to 2, so the planned total was 15, not 13 (header corrected 2026-12-01, flagged by the scrum master). The LMS-20 and LMS-16 points are PO guesses until the tech lead confirms them.
@@ -36,6 +36,55 @@ Sprint-close condition for all four (DoD #6): devops finalises the `CHANGELOG.md
 2. **Terms of service, and Vimeo first:** who confirms YouTube and Vimeo terms compliance (legal or you)? If nobody can confirm the official YouTube IFrame API reference and Developer Policies before Sprint 3 planning, is it acceptable to ship Vimeo (LMS-4b) first and hold YouTube (LMS-4a)?
 3. **Duration source of truth:** do you accept a staff-entered (editor pre-filled) duration as the source of truth for third-party lessons? If staff enter it wrongly, completion becomes too easy (too short) or needs more than one viewing (too long).
 4. **Vendor-side failures:** do you accept that vendor-side problems (video removed, made private or region-blocked, or ads shown) can stop a learner completing the lesson until staff fix it?
+
+## Sprint 2 review (PO, 2026-12-21, branch `sprint-2`, commit `f7b04df`)
+Evidence (re-run by the orchestrator): `npm test` x3 = 191/191, `npm run e2e` = 62/62 with 0 todo, no stray servers. Tech-lead reviews: snapshot `50aaef7` 0 Blocker / 0 Major; T19 on `7315954` 0 Blocker and 1 Major (LMS-16 e2e missing), now closed by `test/e2e/video-integrity.e2e.cjs`; n1 to n4, m1, m3, m4 all Fixed (`docs/scrum/sprints/sprint-2-review-tech.md`; **m2 is still "Open" there, see LMS-18**). UX review (`docs/design/sprint-2-ux-review.md`): 0 Blocker, M1 and M2 fixed, m5 accepted, m8 and m9 open (now LMS-21, LMS-22). I read the named tests, not only the reports.
+
+| Story | Verdict | Points | Evidence, by AC (named tests) |
+|---|---|---|---|
+| LMS-9 | Accepted | 2 | AC1 to AC5 and AC7: `test/users.test.js` "LMS-9 AC1" ... "AC7" (sessions, lock, own session kept, no-change values, 400 saves nothing, 404/403/401). AC6 (one transaction): tech lead confirmed `tx()` in review. |
+| LMS-8 | Accepted | 1 | AC1 `test/sql-scope.test.js` "LMS-8 AC1" (plus the stricter m1 template-literal guard); AC2 to AC4 "LMS-8 AC2/AC3/AC4". |
+| LMS-11 | Accepted | 2 | AC1 to AC5: `test/enrollments.test.js` "LMS-11 AC1/AC2" (each value x 3 roles), "AC2 ordering", "AC3", "AC4", "AC5" (notifications, report, dashboard). AC6 to AC7: `test/e2e/validation.e2e.cjs` "LMS-11 AC6", "AC7", "AC6/AC7 ... 375px light and dark", plus TZ and XSS tests. Bonus: BUG-3 fixed. |
+| LMS-10 | Accepted | 3 | AC1 to AC5: `test/users.test.js` "LMS-10 AC1" to "AC5", the UNIQUE race, the `emailHint` guard and the migration test. AC6 and AC7: `test/e2e/validation.e2e.cjs` "LMS-10 AC6" (x5 variants) and "AC7 ... 375px light and dark". |
+| LMS-15 | Accepted with conditions | 1 (burns when met) | Proven now: AC1 (versions, tech-lead table), AC2 (`test/ci-config.test.js` "LMS-15 AC2", mutation-tested), AC4 (matrix unchanged). **AC3 not provable until the PR run exists.** |
+| LMS-14 | Accepted with conditions | 2 (burns when met) | Proven now: AC1 and AC4 (`ci-config.test.js` "LMS-14 AC1/AC4" x2, plus the bash simulation of the retry script), AC2 and AC3 (cache key test "LMS-14 AC2/AC3"). **AC5 and AC6 need CI runs.** |
+| LMS-12 | Accepted with conditions | 2 (burns when met) | Proven now: AC1 to AC5 and AC7 (`ci-config.test.js` "LMS-12 AC1" to "AC4", "AC7"; lockfile integrity checked by the tech lead against the registry). **AC6 needs the PR run.** |
+| LMS-13 | Accepted (spike, on its ADR) | 2 | AC1 to AC5: ADR-0004 exists (status Proposed), answers a to f, recommends Go with reduced scope, peer review done (`docs/adr/0004-review-backend.md`), no production code in the spike, LMS-4 split into 4a and 4b on 2026-12-01. ADR stays Proposed until the stakeholder answers the four questions. |
+| LMS-20 | Accepted | 1 | `test/video-integrity.test.js` "LMS-20 AC1" to "AC5" (burst, any frequency, honest 1x and 2x, concurrent, failed beat); AC6 e2e: Sprint 1 anti-skip journey green plus `LMS-20: a forged burst of 100 heartbeats from the learner page ...` in `video-integrity.e2e.cjs`. |
+| LMS-16 | Accepted | 3 committed (5 actual) | AC1 to AC7: `test/video-integrity.test.js` "LMS-16 AC1" to "AC7". AC8 to AC11: `test/e2e/video-integrity.e2e.cjs` "AC8" (x4), "AC9" (client, server, double-click), "AC10" (x3), "AC11 ... 375px light and dark", plus "BUG-4". AC12 met. Tech-lead Major M1 is closed. Demo seed is clean (0 of 4 video lessons without a duration). |
+| BUG-3 | Accepted | n/a (bug found in sprint) | `test/enrollments.test.js` "BUG-3 ..." (`"45"`, `{}`, `null`, `[]`, `["x"]`, numeric string, `0`, `1.5`, `-4` x 3 roles, nothing written) and "T19 n1" (unknown and unsafe ids give 400, nothing written). |
+
+**Velocity.** Committed 19. Accepted outright: 14 (LMS-9 2, LMS-8 1, LMS-11 2, LMS-10 3, LMS-13 2, LMS-20 1, LMS-16 3). Accepted with conditions: 5 (LMS-15 1, LMS-14 2, LMS-12 2). **Sprint 2 velocity: 14 burned now, 19 once the CI conditions are met** (LMS-16's extra effort, about 5 actual, is recorded but not re-planned).
+
+**Conditions (same model as LMS-1).** Not rejected and not split: all code and tests exist, the gap is CI evidence that cannot exist before the sprint PR does.
+1. **LMS-15 AC3:** the sprint PR's CI run has all 4 jobs green and its annotations contain no "Node.js 20 actions are deprecated" warning. Run URL in `CHANGELOG.md`.
+2. **LMS-12 AC6:** the same run shows the `e2e` job green with `npm ci`. Run URL in `CHANGELOG.md`.
+3. **LMS-14 AC6:** two consecutive green PR runs with the same Playwright version, the second showing "Cache restored from key". Both URLs in `CHANGELOG.md`.
+4. **LMS-14 AC5:** one run on a throwaway branch with the browser name `chromium-nope` shows `attempt 1/3` to `3/3`, the job failing at the step named "Install Playwright browsers ...", and the upload step passing. Run URL in `CHANGELOG.md`; the stakeholder deletes the branch.
+5. If any of these shows a real defect, the story goes back to Ready with a bug. The orchestrator also reads the newest commits' CI runs (not yet read) before the PR.
+6. **Sprint-close condition for all stories (DoD #6):** `CHANGELOG.md` has no Sprint 2 entry yet. Devops adds the 1.2.0 entry (stories, the new 400 messages, the CI run URLs above, the `ci-retry.sh` script, the ops note for untrimmed colliding emails from tech review i2), and the README lists the new 400 messages. I accepted the stories on the same basis as Sprint 1 (docs closed at sprint close); if the entry is missing at close, the acceptance stands but the sprint is not closed.
+
+**Decisions the stakeholder may overrule** (taken by the PO or the team during Sprint 2, recorded 2026-12-21):
+1. **LMS-16 fails closed:** a video lesson with no staff-set length cannot be completed, until staff set a length. Learners can still watch, and resume works. Effect: any legacy video lesson with a 0 length blocks completion and certificates for that course until fixed (LMS-22 makes them visible). The demo seed is unaffected. Alternative if you disagree: a fixed floor, which was rejected because it is wrong for short and long videos.
+2. **Completions gained through the old exploits are not revoked** (the heartbeat burst, the forged duration). Nothing records how they were earned, so they cannot be told apart. Past certificates stay valid.
+3. **A manager now gets 400 (not 403) for an enrolment request that names a user id that does not exist** (`Unknown user id`, tech review n1). The 403 for a real user outside their team is unchanged. This is a small information difference: a manager can learn that an id does not exist.
+4. Staff must set a length on the next edit of a legacy video lesson (even a title-only edit returns 400 until they do).
+5. Past due dates are accepted and shown overdue at once (decided 2026-12-01, unchanged).
+
+**Leftovers logged.** LMS-21 (toast behind dialog, UX m8), LMS-22 (No length set badge, UX m9), LMS-23 (due-date error wording, UX m5), LMS-24 (Add-user single POST assertion, BUG-2 follow-up), LMS-25 (role validation, tech review i5). Already logged: LMS-17, LMS-18 (this is tech review m2, still open: an admin password change does not cancel outstanding reset links), LMS-19. Not logged, no action: UX m7 (optional trim of `aria-describedby`), tech review i1, i3, i4 (accepted risks). The README mention of the new 400 messages is devops's (condition 6).
+
+## Sprint 3 candidates (proposed order, 2026-12-21; not yet planned or approved)
+Scope decision of 2026-12-01: Sprint 3 is features (LMS-4, LMS-6, LMS-5). Capacity assumed 20 (Sprint 1 velocity 18, Sprint 2 19).
+1. **LMS-18** (1, Should): cancel outstanding reset links on an admin password change. Security, tiny, already Ready. Do first.
+2. **LMS-17** (1, Should): password minimum on admin create. Same area (`POST /api/users`), so run it right after LMS-18, with **LMS-25** (1, Should, role validation) in the same file area.
+3. **LMS-22** (1, Should): the "No length set" badge, so staff can find lessons blocked by the LMS-16 decision.
+4. **LMS-6** (5, Could): question bank, now Ready.
+5. **LMS-5a** (5, Could): learning paths, then **LMS-5b** (3, Could) path certificate if capacity allows. Both are now Ready (LMS-5a needs a UX spec and an ADR first).
+6. **LMS-4b then LMS-4a** (3 + 5, Should): **blocked on the four ADR-0004 stakeholder questions.** If they are answered, they should go first in value terms and displace LMS-5a/5b. If YouTube terms cannot be confirmed, only LMS-4b ships first (with the shared parts moved into it; the tech lead re-estimates).
+7. Small, only if room: LMS-24 (1), LMS-21 (1), LMS-19 (1, Could), LMS-23 (1, Could).
+A possible fill without LMS-4: LMS-18 + LMS-17 + LMS-25 + LMS-22 (4) + LMS-6 (5) + LMS-5a (5) + LMS-5b (3) + LMS-24 (1) + LMS-21 (1) = 19.
+**Proposed Sprint 3 goal (if LMS-4 is blocked):** Close the remaining account-security gaps, make missing video lengths visible to staff, and give instructors and admins two new ways to build training: randomised quizzes and learning paths with a certificate.
+**Proposed Sprint 3 goal (if LMS-4 is unblocked):** Let instructors use Vimeo (and, once its terms are confirmed, YouTube) lessons that still require real watching, while closing the remaining account-security gaps.
 
 ### LMS-1: Health endpoint, Docker image and CI pipeline
 - **Type:** Tech debt · **Priority:** Must · **Estimate:** 3 · **Status:** Accepted (Done; conditions met 2026-12-01, was "Accepted with conditions" at the Sprint 1 review on 2026-11-30)
@@ -294,7 +343,7 @@ Sprint-close condition for all four (DoD #6): devops finalises the `CHANGELOG.md
     3. UTC "today" vs the user's local date can be off by one near midnight. This is accepted per the Notes.
 
 ### LMS-9: Admin password change revokes the user's sessions and clears the lock
-- **Type:** Story · **Priority:** Must · **Estimate:** 2 (confirmed by tech lead) · **Status:** Ready (committed to Sprint 2)
+- **Type:** Story · **Priority:** Must · **Estimate:** 2 (confirmed by tech lead) · **Status:** Accepted (Sprint 2 review, 2026-12-21)
 - **As an** admin **I want** a password I set for a user to sign out every existing session of that user **so that** changing the password of a compromised account actually locks the attacker out.
 - **Acceptance criteria**
   1. Given a user with two active sessions (two logins), When an admin calls `PUT /api/users/:id` with `{ "password": "<6+ chars>" }`, Then it returns 200, **both** old bearer tokens get 401 on `GET /api/me`, the new password logs in (200), and the old password gets 401.
@@ -328,7 +377,7 @@ Sprint-close condition for all four (DoD #6): devops finalises the `CHANGELOG.md
   - **Risk:** none new. The Edit user form sends `password` only when filled; existing e2e journeys must stay green.
 
 ### LMS-8: Bind the manager scope as a SQL parameter in the dashboard and course report
-- **Type:** Tech debt · **Priority:** Should · **Estimate:** 1 (confirmed by tech lead) · **Status:** Ready (committed to Sprint 2)
+- **Type:** Tech debt · **Priority:** Should · **Estimate:** 1 (confirmed by tech lead) · **Status:** Accepted (Sprint 2 review, 2026-12-21)
 - **As a** team **we want** every SQL statement to use bound parameters **so that** the engineering rule in `CLAUDE.md` holds everywhere and nobody copies an unsafe pattern.
 - **Acceptance criteria**
   1. Given `server/*.js`, When an automated test reads the source, Then there is no SQL built by concatenating a value: no match for `/'\s*\+\s*Number\(/` and no `manager_id = ' +`. The two known cases (the dashboard manager scope at `server/server.js:256` and the course-report manager scope at `:580`, tech review m3) use `?` with `req.user.id` bound. Interpolating code constants (such as table and column names in `addColumn`) is allowed.
@@ -342,7 +391,7 @@ Sprint-close condition for all four (DoD #6): devops finalises the `CHANGELOG.md
   - **Tests:** new `test/sql-scope.test.js`. (1) Static: read every `server/*.js` with `fs` and assert no match for `/'\s*\+\s*Number\(/` and `/manager_id = '\s*\+/` (AC1). (2) Create a manager, one report, one non-report via `POST /api/users`, enrol both in one course as admin; manager's `GET /api/dashboard` `team` and `GET /api/reports/courses/:id` `learners` contain the report only (AC2, AC3); admin sees both (AC4).
 
 ### LMS-11: Validate due dates when assigning courses
-- **Type:** Story · **Priority:** Should · **Estimate:** 2 (confirmed by tech lead) · **Status:** Ready (committed to Sprint 2; UX note: `docs/design/LMS-11-due-date-validation.md`)
+- **Type:** Story · **Priority:** Should · **Estimate:** 2 (confirmed by tech lead) · **Status:** Accepted (Sprint 2 review, 2026-12-21; UX note: `docs/design/LMS-11-due-date-validation.md`)
 - **As a** manager **I want** an invalid due date rejected when I assign training **so that** reminders and overdue reports never silently miss an assignment.
 - **Acceptance criteria**
   1. Given `POST /api/enrollments` with a `due_date` that is not a real calendar date in exactly `YYYY-MM-DD` format, When it is called by an admin, instructor or manager, Then it returns 400 `Due date must be a valid date (YYYY-MM-DD)`. Each of these must be rejected: `2026-13-01`, `2026-02-30`, `2027-02-29`, `2026-1-5`, `2026/12/01`, `01-12-2026`, `2026-12-01T00:00`, ` 2026-12-01` (leading space), `next friday`, the number `20261201`, `true`, an array and an object.
@@ -369,7 +418,7 @@ Sprint-close condition for all four (DoD #6): devops finalises the `CHANGELOG.md
   - **Risk:** existing rows with garbage dates stay (out of scope); QA reports the demo-seed count with `SELECT COUNT(*) FROM enrollments WHERE due_date IS NOT NULL AND due_date <> '' AND date(due_date) IS NOT due_date`.
 
 ### LMS-10: Validate email format on registration and user create/edit
-- **Type:** Story · **Priority:** Should · **Estimate:** 3 (raised from the PO guess of 2 by tech lead: two forms, a shared client helper, a trim migration and e2e) · **Status:** Ready (committed to Sprint 2; UX note: `docs/design/LMS-10-email-validation.md`)
+- **Type:** Story · **Priority:** Should · **Estimate:** 3 (raised from the PO guess of 2 by tech lead: two forms, a shared client helper, a trim migration and e2e) · **Status:** Accepted (Sprint 2 review, 2026-12-21; UX note: `docs/design/LMS-10-email-validation.md`)
 - **As an** admin **I want** invalid email addresses rejected **so that** every account can sign in, and reset hints and future email delivery work.
 - **Acceptance criteria**
   *Rule: after trimming, an email is valid if it is at most 254 characters long and matches `^[^\s@]+@[^\s@]+\.[^\s@]+$` (exactly one `@`, a non-empty local part, and a domain with at least one dot and no spaces).*
@@ -410,7 +459,7 @@ Sprint-close condition for all four (DoD #6): devops finalises the `CHANGELOG.md
   - **Risk:** non-ASCII local parts fold differently in JS and SQLite, so normalisation is ASCII-only on purpose (IDN is out of scope).
 
 ### LMS-15: Move GitHub Actions to Node 24-compatible versions
-- **Type:** Tech debt · **Priority:** Should · **Estimate:** 1 (confirmed by tech lead) · **Status:** Ready (committed to Sprint 2)
+- **Type:** Tech debt · **Priority:** Should · **Estimate:** 1 (confirmed by tech lead) · **Status:** Accepted with conditions (Sprint 2 review, 2026-12-21): AC1, AC2 and AC4 proven now; AC3 needs the sprint PR's CI run. Points burn when the condition is met.
 - **As an** admin **I want** the CI workflow to use action versions that run on a supported runtime **so that** CI does not break when GitHub removes the deprecated Node 20 action runtime.
 - **Acceptance criteria**
   1. Given `.github/workflows/ci.yml`, Then every `uses:` action (today `actions/checkout`, `actions/setup-node` and `actions/upload-artifact`, plus `actions/cache` if LMS-14 adds it) is pinned to a major version whose `action.yml` declares `runs.using: node24`. Devops records each action's minimum major, and the source checked, in the design note.
@@ -432,7 +481,7 @@ Sprint-close condition for all four (DoD #6): devops finalises the `CHANGELOG.md
   - **AC3** needs the sprint PR run (no "Node.js 20 actions are deprecated" annotation); URL into `CHANGELOG.md`.
 
 ### LMS-14: Make the Playwright browser install step in CI reliable
-- **Type:** Tech debt · **Priority:** Should · **Estimate:** 2 (confirmed by tech lead) · **Status:** Ready (committed to Sprint 2)
+- **Type:** Tech debt · **Priority:** Should · **Estimate:** 2 (confirmed by tech lead) · **Status:** Accepted with conditions (Sprint 2 review, 2026-12-21): AC1 to AC4 proven now; AC5 (red path) and AC6 (two green PR runs, cache hit) need CI. Points burn when the conditions are met.
 - **As a** team **we want** the CI `e2e` job to fail only when a test fails, not when the browser download or apt install fails **so that** a red build always means a real regression, and nobody learns to ignore red builds.
 - **Acceptance criteria**
   1. Given the `e2e` job, When the browser install command fails, Then it is attempted **3 times in total** (2 retries), with a wait of at least 10 seconds between attempts, and each attempt is logged as `attempt N/3`. A later attempt that succeeds lets the job carry on.
@@ -458,7 +507,7 @@ Sprint-close condition for all four (DoD #6): devops finalises the `CHANGELOG.md
   - **Risk:** `install-deps` uses `sudo apt-get`; fine on `ubuntu-latest`. The cache holds only browsers, never `node_modules`.
 
 ### LMS-12: Automated dependency updates (Dependabot) and a committed lockfile
-- **Type:** Tech debt · **Priority:** Should · **Estimate:** 2 (raised from the PO guess of 1 by tech lead: lockfile, Dependabot config, CI switch, a five-file guard test and an ADR-0001 amendment) · **Status:** Ready (committed to Sprint 2; sprint drop candidate)
+- **Type:** Tech debt · **Priority:** Should · **Estimate:** 2 (raised from the PO guess of 1 by tech lead: lockfile, Dependabot config, CI switch, a five-file guard test and an ADR-0001 amendment) · **Status:** Accepted with conditions (Sprint 2 review, 2026-12-21): AC1 to AC5 and AC7 proven now; AC6 needs the sprint PR's CI run. Points burn when the condition is met.
 - **As an** admin **I want** the base image, the test tooling and the CI actions kept up to date automatically **so that** security fixes reach us without anyone remembering to check.
 - **Acceptance criteria**
   1. Given `.github/dependabot.yml` (version 2), Then it has three `updates` entries, each with `directory: "/"` and `schedule.interval: weekly`: `docker` (the `node:22.23.5-alpine3.24` base image in `Dockerfile`), `npm` (the `playwright` devDependency) and `github-actions` (the actions in `ci.yml`).
@@ -478,7 +527,7 @@ Sprint-close condition for all four (DoD #6): devops finalises the `CHANGELOG.md
   - **ADR:** tech-lead amends ADR-0001 (items 5 and 7 superseded: lockfile committed, CI uses `npm ci`). No new ADR.
 
 ### LMS-13: Spike: can YouTube/Vimeo lessons keep the server-capped anti-skip rule?
-- **Type:** Spike · **Priority:** Should · **Estimate:** 2 (timebox, not a size estimate; confirmed by tech lead) · **Status:** Ready (committed to Sprint 2)
+- **Type:** Spike · **Priority:** Should · **Estimate:** 2 (timebox, not a size estimate; confirmed by tech lead) · **Status:** Accepted (Sprint 2 review, 2026-12-21, on ADR-0004; see the Sprint 2 review)
 - **As a** team **we want** to know whether third-party player events can feed the existing server-capped progress heartbeat **so that** LMS-4 can be made Ready, re-scoped, or dropped on evidence rather than guesswork.
 - **Acceptance criteria**
   1. Given the timebox (2 points of tech-lead effort; nobody works past it), Then the tech lead commits an ADR at `docs/adr/0004-third-party-video-lessons.md` with status **Proposed**, in the same format as ADR-0001 to ADR-0003.
@@ -500,7 +549,7 @@ Sprint-close condition for all four (DoD #6): devops finalises the `CHANGELOG.md
 - **PO update for AC5 (2026-12-01):** ADR-0004 recommends "Go with reduced scope". LMS-4 is now split into LMS-4a (YouTube, 5) and LMS-4b (Vimeo, 3), with criteria for both and the cut parts recorded as Won't in LMS-4's notes. The four product trade-offs are listed under "Questions for stakeholder (Sprint 3 planning)" in the Sprint 2 header and have not been decided by the team. The duration bug the spike found is logged as LMS-16. The heartbeat burst bypass found by the backend peer review (`docs/adr/0004-review-backend.md`) is logged as LMS-20. The ADR's "the server cap holds" claim is true only after LMS-20 is fixed, and the tech lead should correct ADR-0004 (c) and (d) as that review asks. Spike acceptance itself (AC1 to AC5, plus the ADR peer review) is done at the sprint review.
 
 ### LMS-20: Rapid heartbeats bypass the anti-skip cap (the 1-second grace is added per request)
-- **Type:** Bug · **Priority:** Must · **Severity:** Critical · **Estimate:** 1 (PO guess; the tech lead confirms it) · **Status:** Ready (committed to Sprint 2, added 2026-12-01; tech-lead design note to be added before the task starts)
+- **Type:** Bug · **Priority:** Must · **Severity:** Critical · **Estimate:** 1 (tech lead confirmed, T19) · **Status:** Accepted (Sprint 2 review, 2026-12-21)
 - **As an** admin / L&D **I want** video watch credit limited by real elapsed time however often the client reports **so that** a completion and its certificate always mean that the learner really played the video.
 - **Bug:** this has existed since Sprint 0 and affects every uploaded video today. `POST /api/lessons/:id/progress` credits `min(watched_delta, elapsed × 2.05 + 1)` **per request**, so the 1 s grace is added again on every beat. Backend reproduction (`docs/adr/0004-review-backend.md`): 538 rapid heartbeats completed a 600 s lesson in **1.27 s** of real time (540.6 s credited, where the cap should allow about 3.6 s). The LMS-13 prototype missed it because it sent only one forged beat.
 - **Acceptance criteria**
@@ -513,7 +562,7 @@ Sprint-close condition for all four (DoD #6): devops finalises the `CHANGELOG.md
 - **Notes / out of scope:** Fix proposed in the backend review: `delta = clamp(watched_delta, 0, elapsed × 2.05)`. At 2x with 10 s beats the honest headroom is about 0.25 s. Rare network jitter can under-credit a beat, which is the safe direction (the client re-adds pending time). Same route as LMS-16, so the two items run one after the other, never in parallel. **Completions already gained through this exploit cannot be identified afterwards:** nothing records the beat rate. Revoking or auditing past completions and certificates is out of scope (recorded 2026-12-01). Out of scope: rate-limiting heartbeats by IP or user, and proving that a human watched (no server can).
 
 ### LMS-16: Video completion must use only the staff-set duration (forged `duration` completes or blocks lessons)
-- **Type:** Bug · **Priority:** Must · **Severity:** Major · **Estimate:** 3 (raised from 2 on 2026-12-01 after the backend review added write validation and UI; PO guess, the tech lead confirms it) · **Status:** Ready (committed to Sprint 2, added 2026-12-01; tech-lead design note and a short UX note to be added before the task starts)
+- **Type:** Bug · **Priority:** Must · **Severity:** Major · **Estimate:** 3 committed, about 5 actual (tech lead T19 i5: server validation, UI, UX note and e2e; velocity records 3, no re-plan) · **Status:** Accepted (Sprint 2 review, 2026-12-21)
 - **As an** admin / L&D **I want** video completion to depend only on a duration that staff control **so that** compliance completions and certificates mean that the learner actually watched the video.
 - **As an** instructor **I want** to see and correct a video's duration when I save a lesson **so that** my learners can complete it.
 - **Bug:** found by the LMS-13 spike (ADR-0004 c) and widened by the backend review (`docs/adr/0004-review-backend.md`). The progress route uses `max(client duration, lessons.duration_sec, lesson_progress.duration)` and, when `duration_sec = 0`, writes the client value back into `lessons.duration_sec` for everyone. A forged **small** duration (`1`) lets every learner complete the lesson at once. A forged **huge** duration (`1e9`) means nobody can ever complete it. It affects uploaded videos today (the editor saves 0 when `probeDuration` fails) and is a prerequisite for LMS-4a and LMS-4b.
@@ -618,15 +667,99 @@ Sprint-close condition for all four (DoD #6): devops finalises the `CHANGELOG.md
   3. Given the register form and the reset page, When the password is whitespace only, Then the client shows the same inline error without calling the API.
 - **Notes / out of scope:** **PO decision (2026-12-01):** reject whitespace-only passwords, but never trim passwords. Source: QA LMS-9 test plan, "ambiguous" note (register and reset behave the same today, so this is a consistency improvement, not a defect). Out of scope: password strength rules or blocklists (unchanged from LMS-7).
 
+### LMS-21: Toasts stay visible and announced while a modal dialog is open
+- **Type:** Bug · **Severity:** Minor · **Priority:** Could · **Estimate:** 1 (PO guess; the tech lead confirms it) · **Status:** Ready (Sprint 3 candidate; source UX review m8)
+- **As a** learner or staff member who uses a screen reader **I want** a message that appears while a dialog is open to be seen and announced **so that** I never miss a "Copied" or error message.
+- **Acceptance criteria**
+  1. Given a modal dialog (for example the admin reset-link dialog) is open, When `toast('...')` is called, Then the toast text is visible above the dialog backdrop (`elementFromPoint` at the toast returns the toast, not the dialog) and sits inside the live region.
+  2. Given the dialog closes (Escape, Close button or backdrop click), Then the toast region is back under `<body>` and later toasts still show and are announced. Given two dialogs are opened and closed in a row, Then there is still exactly one `#toasts` region.
+  3. Given any page with no dialog open, Then toasts look and behave exactly as today. `npm run e2e` covers AC1 and AC2 at 375px in light and dark mode.
+- **Notes / out of scope:** Source: `docs/design/sprint-2-ux-review.md` m8; the fix is described there (move `#toasts` into the dialog on `showModal()` and back on `close`). No current flow toasts while the dialog is open, so this is low impact. Out of scope: replacing the dialog.
+
+### LMS-22: Show which video lessons have no length in the course builder
+- **Type:** Story · **Priority:** Should · **Estimate:** 1 (PO guess; the tech lead confirms it) · **Status:** Ready (Sprint 3 candidate; source UX review m9, and the consequence of the LMS-16 decision below)
+- **As an** instructor **I want** to see at a glance which video lessons are missing a length **so that** I can fix them before learners find they cannot complete the course.
+- **Acceptance criteria**
+  1. Given a course with a video lesson whose `duration_sec` is 0 and one with `duration_sec = 270`, When staff open the course builder, Then the first shows a text badge `No length set` and the second shows `Video · 4:30` with no badge. Text and PDF lessons never show the badge.
+  2. Given staff set the length and save, Then the badge is gone without a page reload.
+  3. Given the badge, Then it is plain text (not colour alone), has sufficient contrast in light and dark mode, and does not cause sideways scroll at 375px. A learner never sees it in the builder (the builder is staff-only, unchanged).
+  4. Given `npm run e2e`, Then AC1 to AC3 are covered with a lesson set to `duration_sec = 0` in the temp DB.
+- **Notes / out of scope:** Because LMS-16 fails closed (a lesson with no length cannot be completed), this badge is how staff find the blockers. Out of scope: a report of all courses with missing lengths and back-filling lengths automatically.
+
+### LMS-23: Plainer due-date error message
+- **Type:** Story · **Priority:** Could · **Estimate:** 1 (PO guess; the tech lead confirms it) · **Status:** Ready (Sprint 3 candidate; source UX review m5)
+- **As a** manager **I want** a due-date error that matches the date format I see **so that** I know how to fix it.
+- **Acceptance criteria**
+  1. Given `POST /api/enrollments` with an invalid `due_date`, Then it returns 400 `Enter a valid due date, or leave it empty.` (all LMS-11 AC1 values still rejected, nothing written).
+  2. Given the Assign form, When the API returns that 400, Then the inline error, `aria-invalid`, `aria-describedby`, focus and kept selection behave as in LMS-11 AC7 with the new text.
+  3. Given the existing LMS-11 tests and e2e, Then they are updated to the new message and stay green. The README error list names the new text.
+- **Notes / out of scope:** Source: UX review m5 (accepted for Sprint 2). Changes a message, so the API contract changes: this is a stakeholder-visible wording change, flagged in the Sprint 3 plan.
+
+### LMS-24: Turn the Add-user double-click check into an assertion
+- **Type:** Tech debt · **Priority:** Could · **Estimate:** 1 (PO guess; the tech lead confirms it) · **Status:** Ready (Sprint 3 candidate; source BUG-2 follow-up)
+- **As a** team **we want** the Add-user double-click e2e test to fail when two requests are sent **so that** the BUG-2 fix cannot regress unnoticed.
+- **Acceptance criteria**
+  1. Given `test/e2e/validation.e2e.cjs` "LMS-10 robustness: double-clicking Save on Add user ...", Then it asserts `sent.length === 1` (today it only writes a `t.diagnostic` line).
+  2. Given a scratch copy where the `#ufSave` busy guard in `public/app.js` is removed, Then the test fails (red-path evidence recorded in the QA log), and with the real code it passes.
+- **Notes / out of scope:** Test-only change, no product code. Owner: qa-engineer.
+
+### LMS-25: Validate the role on user create and edit
+- **Type:** Bug · **Severity:** Minor · **Priority:** Should · **Estimate:** 1 (PO guess; the tech lead confirms it) · **Status:** Ready (Sprint 3 candidate; source tech review i5)
+- **As an** admin **I want** an invalid role rejected with a clear message **so that** a typo or a crafted request never ends in a server error or a half-saved user.
+- **Acceptance criteria**
+  1. Given `POST /api/users` or `PUT /api/users/:id` by an admin with a `role` that is not `learner`, `instructor`, `manager` or `admin` (for example `"root"`, `"Admin"`, `5`, `null`, `[]`), Then it returns 400 `Role must be learner, instructor, manager or admin` and nothing is saved (for `PUT`, no other field in the body is saved either).
+  2. Given a valid role, or `PUT` with `role` omitted, Then behaviour is unchanged. Given a non-admin, Then 403 is unchanged.
+  3. Given `npm test` covers AC1 and AC2, and no existing test breaks.
+- **Notes / out of scope:** Source: tech-lead Sprint 2 review i5. Check the current response first (the DB `CHECK` probably gives a 500 today, as the lesson `type` did, T19 n3). Out of scope: changing roles of the last admin (a lock-out guard is a separate story if wanted).
+
 ### LMS-6: Question bank and randomised quizzes
-- **Type:** Story · **Priority:** Could · **Estimate:** 5 · **Status:** New
+- **Type:** Story · **Priority:** Could · **Estimate:** 5 (PO guess; the tech lead confirms at Sprint 3 planning) · **Status:** Ready (criteria written 2026-12-21; needs a UX note for the quiz editor field and the learner start screen)
 - **As an** instructor **I want** each attempt to draw N random questions from a larger pool **so that** retakes test understanding rather than memory.
-- **Notes / out of scope:** Sprint 3 candidate (stakeholder scope decision, 2026-12-01). Needs acceptance criteria before it can be Ready; the PO refines it during Sprint 2, ready for Sprint 3 planning. Moved above LMS-5: same priority, smaller.
+- **Acceptance criteria**
+  1. Given a quiz with 10 questions, When staff set "Questions per attempt" to 5 through `PUT /api/quizzes/:id` (`draw_count`), Then it returns 200 and `GET /api/quizzes/:id` for staff shows `draw_count: 5`. `draw_count` of 0 (the default for every existing quiz) means "use all questions", which is today's behaviour.
+  2. Given `draw_count` below 0, not an integer, or above the number of questions the quiz has at that moment, When staff save it, Then it returns 400 `Questions per attempt must be between 1 and <number of questions>` (or 0 for all) and nothing is saved. Given a quiz later loses questions so that `draw_count` is above the pool size, Then an attempt draws all questions, with no error.
+  3. Given a quiz with `draw_count = 5` and 10 questions, When a learner calls `POST /api/quizzes/:id/start`, Then the response contains exactly 5 distinct questions from the pool, in a random order when `shuffle = 1`, and the correct answers are never in the response (unchanged rule).
+  4. Given an attempt that has started, Then the drawn question ids are stored with that attempt. When the learner submits, only those 5 questions are graded and `max_points` is the sum of the points of those 5. An answer for a question that was not drawn is ignored and never credited. Resubmitting a finished attempt is refused as today.
+  5. Given a learner's second attempt on the same quiz, Then the draw is made again independently. A test with 20 attempts on a 10-question pool and `draw_count = 5` sees at least 2 different question sets (the draw is not fixed per learner).
+  6. Given `draw_count = 0`, Then `POST /api/quizzes/:id/start` returns every question and grading is unchanged, and the existing quiz tests and the Sprint 1 quiz e2e journey stay green.
+  7. Given a learner who has an unfinished attempt and reloads the page, Then the same drawn questions are returned (the attempt keeps its draw), and the attempt count and `max_attempts` rule are unchanged.
+  8. Given the quiz editor, Then a labelled number field "Questions per attempt" (`getByLabel`) shows `All (n)` or the number, with a hint "Each attempt draws this many questions at random. Leave 0 to ask all <n>." A 400 is shown inline under the field (`aria-invalid`, `aria-describedby`, focus), following the LMS-10 pattern. It works at 375px in light and dark mode.
+  9. Given the learner quiz start and result screens, Then the learner sees "Question 1 of 5" style counts for the drawn set, and the review after submit shows only the drawn questions.
+  10. Given a non-staff user, Then `PUT /api/quizzes/:id` with `draw_count` returns 403 (unchanged). `npm test` covers AC1 to AC7 and `test/e2e/` covers AC8 and AC9.
+- **Notes / out of scope:** Builds on the existing `quizzes` and `questions` tables: `quizzes.shuffle`, `max_attempts`, `pass_mark` and `quiz_attempts.answers` already exist. The "pool" is simply the quiz's own questions, so there is no separate bank entity. Schema (tech lead decides): idempotent `addColumn('quizzes', 'draw_count', ...)` and a column on `quiz_attempts` for the drawn question ids. Existing finished attempts have no stored draw and are graded as before (all questions). Out of scope: a shared bank across quizzes, tags or difficulty weighting, drawing per topic, and "no repeat of questions from the previous attempt".
 
 ### LMS-5: Learning paths
-- **Type:** Story · **Priority:** Could · **Estimate:** 8 · **Status:** New
+- **Type:** Story · **Priority:** Could · **Estimate:** 8 in total, tracked as LMS-5a (5) + LMS-5b (3) · **Status:** Split on 2026-12-21 into LMS-5a and LMS-5b (it was at the 8-point Definition of Ready limit). No work is tracked on this item; it stays as the parent record.
 - **As an** admin **I want** to group courses into an ordered learning path (e.g. "New hire onboarding") and assign it to people **so that** whole programmes are tracked as one.
-- **Acceptance criteria**
+- **Original acceptance criteria (superseded by LMS-5a and LMS-5b):**
   1. Given a path with 3 courses, When it is assigned, Then the user is enrolled in all 3, and the path progress is the average of the course progress.
   2. Given a path is complete, Then a path certificate is issued.
-- **Notes / out of scope:** Sprint 3 candidate (stakeholder scope decision, 2026-12-01). At 8 points this is at the DoR limit; consider splitting it (assign a path / path certificate) when it is refined during Sprint 2.
+- **Notes / out of scope:** Sprint 3 candidate (stakeholder scope decision, 2026-12-01).
+
+### LMS-5a: Learning paths: build a path, assign it and track its progress
+- **Type:** Story · **Priority:** Could · **Estimate:** 5 (PO guess; the tech lead confirms at Sprint 3 planning, and writes an ADR for the schema) · **Status:** Ready (criteria written 2026-12-21; needs a UX spec for the Paths screens)
+- **As an** admin / L&D **I want** to group published courses into an ordered learning path and assign the path to people **so that** a whole programme such as "New hire onboarding" is assigned and tracked as one.
+- **As a** learner **I want** to see my path and how far through it I am **so that** I know what to take next.
+- **Acceptance criteria**
+  1. Given an admin or instructor, When they call `POST /api/paths` with `{ "title": "New hire onboarding", "course_ids": [3, 1, 2] }`, Then it returns 201 with the path and its courses in that order. A missing or blank title, an empty `course_ids`, a duplicate id, an unknown or unpublished course, or a non-integer id returns 400 with a specific message and nothing is saved. A learner or manager gets 403.
+  2. Given a path, When staff call `PUT /api/paths/:id` with a new title or `course_ids`, Then the title and the order are updated, and learners already assigned keep their existing enrolments (removing a course from a path never deletes an enrolment). `DELETE /api/paths/:id` removes the path and its assignments but never enrolments. Unknown id returns 404.
+  3. Given a path with 3 courses and `user_ids: [4, 5]`, When staff call `POST /api/paths/:id/assign` with an optional `due_date`, Then each user is enrolled in all 3 courses (reusing the `POST /api/enrollments` rules: a manager may only assign to their own team; the due date follows the LMS-11 validation, past dates allowed) in one transaction, and each user's assignment is recorded. A course the user is already enrolled in keeps its progress, and its due date is updated as `POST /api/enrollments` does today. A rejected request writes nothing for any user.
+  4. Given an assigned path, When a learner calls `GET /api/paths`, Then they see only their own paths, each with `progress` (the average of the progress of its courses, rounded to a whole percent, 0 to 100) and its courses in order with their own progress. Given a manager, Then they see their direct reports' paths in the report; staff see all paths.
+  5. Given a path whose courses are 100%, 50% and 0%, Then `progress` is 50. Given one course in the path is later unpublished, Then it is left out of the average and the list, and the path stays assignable.
+  6. Given the same user is assigned the same path twice, Then it is idempotent: no duplicate assignment, and no error.
+  7. Given the Paths page (admin and instructor), Then staff can create, reorder (up and down buttons, not drag only), edit, delete and assign a path, with labelled fields, inline errors (`aria-invalid`, `aria-describedby`, focus) and no sideways scroll at 375px in light and dark mode. Given a learner, Then "My paths" lists each path with a progress bar and links to its courses.
+  8. Given `npm test` covers AC1 to AC6 (including 403 for each non-staff role and the manager team rule) and `npm run e2e` covers AC7, and the existing suites stay green.
+- **Notes / out of scope:** Builds on `enrollments` (`UNIQUE (user_id, course_id)`), `POST /api/enrollments` (the due-date and team rules must be reused, not copied) and the existing course progress. Schema (tech lead decides): tables `paths`, `path_courses` (position) and `path_assignments`, in idempotent migrations. Out of scope: prerequisites or locking order (courses can be taken in any order), self-enrolment in a path, a path due date that differs per course, notifications for paths (the course-level LMS-3 reminders already fire for each enrolment), and a path certificate (LMS-5b).
+
+### LMS-5b: Learning paths: path certificate
+- **Type:** Story · **Priority:** Could · **Estimate:** 3 (PO guess; the tech lead confirms) · **Status:** Ready after LMS-5a (criteria written 2026-12-21)
+- **As a** learner **I want** a certificate when I complete a whole learning path **so that** I can show that I finished the programme.
+- **Acceptance criteria**
+  1. Given a learner assigned a path of 3 courses who has completed 2, When they complete the third (progress reaches 100%), Then exactly one path certificate is issued for that user and path, with a unique code and an issue date, in the same transaction as the course completion.
+  2. Given a path certificate already exists, When any course is re-completed or the path is assigned again, Then no second certificate is created.
+  3. Given a learner, When they call `GET /api/certificates`, Then their course certificates and path certificates are both listed, with a `kind` of `course` or `path` (existing fields unchanged), and they see only their own.
+  4. Given `GET /api/certificates/verify/:code` (no auth), When the code belongs to a path certificate, Then it returns the learner name, the path title, the courses it covered and the issue date. An unknown code returns 404 as today. Course certificate verification is unchanged.
+  5. Given a path with a course that is later unpublished or removed from the path after the learner finished the others, Then the certificate is issued when all courses that are still in the path and published are complete. A path with no remaining published courses never issues a certificate.
+  6. Given the learner's certificates page and the public verify page, Then a path certificate shows the path title and the list of courses, and works at 375px in light and dark mode, with all output escaped through `esc()`.
+  7. Given `npm test` and `npm run e2e` cover AC1 to AC6, and the existing course certificate journey stays green.
+- **Notes / out of scope:** Depends on LMS-5a. Builds on `certificates` (`UNIQUE (user_id, course_id)`, so path certificates need their own table) and the existing certificate verify route. Out of scope: revoking a path certificate, PDF download, and certificate templates.

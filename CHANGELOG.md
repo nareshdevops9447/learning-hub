@@ -5,6 +5,78 @@ All notable changes to Learning Hub LMS are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-21 (Sprint 2)
+
+Sprint 2 (hardening) was reviewed by the Product Owner on branch `sprint-2`, commit `f7b04df`.
+Accepted outright: LMS-9, LMS-8, LMS-11, LMS-10, LMS-13, LMS-20, LMS-16 and BUG-3 (14 points).
+Accepted with conditions that need CI runs: LMS-15, LMS-14 and LMS-12 (5 points, see Known issues).
+Final regression on the released code: `npm test` 191/191 and `npm run e2e` 62/62 passing.
+
+### Added
+- **Video duration field** (LMS-16): the lesson editor has a **Duration** field for video lessons. It accepts seconds (`270`), `m:ss` (`4:30`) or `h:mm:ss` (`1:04:30`), from 1 second to 24 hours, with a live "Will be saved as ..." hint. It is pre-filled from the video's metadata when the URL changes or an upload finishes, and you can overwrite it. Learners see a notice when a video has no length yet.
+- **Input validation with inline errors** (LMS-10, LMS-11):
+  - Email addresses are validated on Register and Add user, and stored trimmed and lower-cased (up to 254 characters).
+  - The Assign learners form validates the due date and the learner list, shows a hint for past dates, and reports "Assigned to N learner(s)".
+  - Errors appear next to the field (`aria-invalid`, `aria-describedby`, focus moves to the field) and the entered values are kept.
+- **New 400 messages** (all return `{ "error": "<message>" }` and write nothing):
+  - `Enter a valid email address`: `POST /api/auth/register` and `POST /api/users` (LMS-10).
+  - `Due date must be a valid date (YYYY-MM-DD)`: `POST /api/enrollments`, for example `2026-02-30` or `2026-13-45` (LMS-11).
+  - `user_ids must be a non-empty array of user ids`: `POST /api/enrollments` (LMS-11, BUG-3).
+  - `Unknown user id: <ids>`: `POST /api/enrollments` for ids that do not exist (tech review n1).
+  - `Lesson type must be video, text or pdf`: lesson create and update (LMS-16).
+  - `Video lessons need a duration (duration_sec > 0)`: lesson create and update (LMS-16).
+  - `Password must be at least 6 characters`: now also on `PUT /api/users/:id` when a password is sent (LMS-9).
+- **Dependency automation** (LMS-12): `package-lock.json` is committed and CI installs with `npm ci`; `.github/dependabot.yml` proposes weekly updates for the Docker base image (Node major bumps ignored), npm and GitHub Actions. Dependabot reads the file from the default branch, so it starts after the sprint is merged to `main`.
+- **Reliable Playwright install in CI** (LMS-14): browsers are cached by OS and Playwright version, and both install steps retry through `.github/scripts/ci-retry.sh` (3 attempts, 15 s apart, `exit 1` after the third failure).
+- **Third-party video spike** (LMS-13): [ADR-0004](docs/adr/0004-third-party-video-lessons.md) (status **Proposed**) recommends a "Go" with reduced scope for YouTube/Vimeo lessons that keep the server-capped heartbeat; the peer review is in `docs/adr/0004-review-backend.md`. No production code was written for it.
+- **Tests:** `npm test` grew from 45 to 191 tests (new files `ci-config`, `enrollments`, `sql-scope`, `users`, `video-integrity`), and `npm run e2e` from 28 to 62 (new `validation` and `video-integrity` specs).
+
+### Changed
+- **Video completion fails closed** (LMS-16): the 90% rule is measured against the staff-set `duration_sec` only. The `duration` a browser reports is ignored and never written to the lesson.
+  - A video lesson whose `duration_sec` is 0 saves resume position and capped watch time, but cannot complete (the heartbeat response says `duration_required: true`) until staff set a length. Such lessons block completion and certificates for their course until fixed; the demo seed has none.
+  - **Staff must set a duration on the next edit of a legacy video lesson**: even a title-only edit returns 400 until they do.
+  - `duration_sec` must be an integer 1 to 86400 for videos; strings, decimals and `null` are refused rather than converted.
+- **A manager now gets 400, not 403**, for `POST /api/enrollments` naming a user id that does not exist (`Unknown user id`). A real user outside the team still gets 403. A manager can therefore learn that an id does not exist.
+- `POST /api/enrollments` and the lesson routes validate their input before any write (`user_ids`, `due_date`, lesson `type`).
+- The e2e harness has orphan-server protection (BUG-5): the server child exits when the test process dies, so an interrupted run no longer leaves a server behind.
+- CI: actions moved to Node 24-runtime majors (`checkout@v6`, `setup-node@v6`, `cache@v5`, `upload-artifact@v6`) (LMS-15); the `e2e` job uses `npm ci`; `pull_request` stays unfiltered so Dependabot PRs run every job.
+- `package.json` and the lockfile root version are 1.2.0.
+
+### Fixed
+- **BUG-3:** `POST /api/enrollments` with a non-array `user_ids` returned 500, and a string was split into characters and written before the error. It now returns 400 and writes nothing.
+- **BUG-2:** the Add user **Save** button is disabled and shows "Saving..." while the request runs, so a double-click no longer sends two requests.
+- **BUG-4:** a Duration typed while the video probe is still running is no longer overwritten when the probe finishes.
+- **BUG-5:** an interrupted e2e run no longer leaves the LMS server running.
+- Accessibility (UX review: 0 Blocker, 0 open Major):
+  - Toasts are announced to screen readers (one persistent `role="status"` region).
+  - The Assign learners list has an empty state ("Everyone is already enrolled in this course.") and a hint on selecting several learners.
+  - Every lesson-editor field has a programmatic label.
+  - The focus ring no longer hides the red border of an invalid field; native file inputs no longer overflow the lesson card at 375px.
+  - Lengths of an hour or more use one notation.
+- A schema migration trims whitespace around stored user emails (LMS-10); see Known issues for rows it leaves alone.
+
+### Security
+- **LMS-20 (Critical, present since Sprint 0): video anti-skip bypass.** The heartbeat cap allowed a 1 s grace on every request, so a script sending rapid heartbeats completed a 600 s video in about 1.3 s (538 requests). Credit per beat is now `clamp(watched_delta, 0, 2.05 x seconds since the previous successful beat)`, with no per-request grace, so the total can never exceed 2.05x real time however often beats arrive. A failed beat does not move the clock.
+- **LMS-16:** a client-supplied `duration` could complete a lesson (a tiny value) or permanently block it (a huge value written to the lesson). Completion now trusts only the staff-set duration (see Changed).
+- **LMS-9:** an admin password change (`PUT /api/users/:id`) now revokes all of that user's sessions except the caller's own, clears the lock and failed-login count, validates the length before any write, and runs in one transaction.
+- **LMS-8:** the manager scope in the dashboard and course report SQL is a bound parameter instead of string concatenation. A test now scans every `prepare`/`exec` template literal in `server/` and fails if a user value is interpolated.
+- `POST /api/enrollments` rejects unknown or unsafe user ids before writing (tech review n1).
+
+### Known issues / unverified
+- **Completions gained through the old exploits are not revoked** (the heartbeat burst, the forged duration). Nothing records how they were earned, so they cannot be told apart. Past certificates stay valid. (PO decision, 2026-12-21.)
+- Legacy video lessons with `duration_sec = 0` cannot be completed until staff set a length, and the course builder does not yet flag them (UX m9, backlog LMS-22). To list them, see the runbook ("Legacy video lessons without a duration").
+- An email the migration left untrimmed after a collision can no longer sign in (tech review i2). The server logs a count at every start. Find and fix them as described in the runbook ("Emails left untrimmed").
+- An admin password change does not cancel an outstanding password-reset link (tech review m2, backlog LMS-18).
+- [ADR-0004](docs/adr/0004-third-party-video-lessons.md) is **Proposed** until the stakeholder answers its open questions. Backlog LMS-4 depends on it.
+- Open leftovers: LMS-17, LMS-18, LMS-19, LMS-21 (toast behind the reset-link dialog), LMS-22, LMS-23 (due-date error wording), LMS-24, LMS-25 (role validation).
+- **CI evidence for the PO's conditions is partial.** Checked on 2026-12-21 through the public GitHub API without authentication (job logs need a token, so no log text was read). Both runs are **`push` events on branch `sprint-2`, not `pull_request` events**, and each had 4 of 4 jobs green:
+  - [Run 50821235870](https://github.com/nareshdevops9447/learning-hub/actions/runs/50821235870), commit `7ca961a`: `npm test (Node 22.x)`, `npm test (Node lts/*)`, `e2e (Playwright, Chromium)` and `docker compose (health + volume persistence)` all `success`.
+  - [Run 50822549512](https://github.com/nareshdevops9447/learning-hub/actions/runs/50822549512), commit `f7b04df` (the reviewed commit): the same four jobs, all `success`.
+  - **LMS-12 AC6 (`npm ci` in the e2e job): proven on push runs.** The step `Run npm ci --no-audit --no-fund` has conclusion `success` in the e2e job of both runs ([job 156844046762](https://github.com/nareshdevops9447/learning-hub/actions/runs/50821235870/job/156844046762), [job 156848604187](https://github.com/nareshdevops9447/learning-hub/actions/runs/50822549512/job/156848604187)), and `npm run e2e` succeeded after it. The PO asked for the sprint PR's run; that run does not exist yet.
+  - **LMS-14 AC6 (cache miss, then hit): proven by step conclusions on push runs.** Run 1: `Install Playwright browsers (Chromium + OS deps)` `success`, `... (OS deps only, cache hit)` `skipped` (cache miss, full install). Run 2: the first `skipped`, the second `success` (cache hit, OS dependencies only). Both runs used the same Playwright pin (1.63.0, one lockfile and `package.json` pin across the two commits). The literal log line "Cache restored from key" was **not** read because logs need authentication. The PO asked for two consecutive **pull request** runs; these are push runs.
+  - **LMS-15 AC3 (no "Node.js 20 actions are deprecated" warning): not proven.** `GET /check-runs/<job_id>/annotations` returned an empty list (`[]`) for both e2e jobs. That is consistent with no deprecation warning, but the annotations of the other three jobs were not queried and the sprint PR run does not exist, so the PO's condition stays open.
+  - **Still open:** the CI run of the sprint pull request (LMS-15 AC3, LMS-12 AC6, LMS-14 AC6 as the PO worded them), and **LMS-14 AC5**, the red path: a run on a throwaway branch with the browser name `chromium-nope` that must show `attempt 1/3` to `3/3`, the job failing at the "Install Playwright browsers ..." step and the upload step passing. The stakeholder deletes that branch.
+
 ## [1.1.0] - 2026-11-30 (Sprint 1)
 
 Sprint 1 stories LMS-2, LMS-3 and LMS-7 were accepted by the Product Owner; LMS-1 was accepted with conditions, which CI verified on 2026-12-01 (see Known issues).
@@ -78,5 +150,6 @@ Initial release of Learning Hub LMS: Node.js 22.13 or later with zero runtime de
 - **Users:** roles (admin, instructor, manager, learner), reporting lines, departments and deactivation; course assignment with due dates (managers can assign only to their own team).
 - Demo data seeded on first start; `npm start`, `npm test` and `npm run reset`.
 
+[1.2.0]: #120---2026-12-21-sprint-2
 [1.1.0]: #110---2026-11-30-sprint-1
 [1.0.0]: #100---sprint-0

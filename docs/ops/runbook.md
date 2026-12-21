@@ -215,7 +215,7 @@ password reset (ADR-0003). Without Docker, run the same snippet with
 `.github/workflows/ci.yml` runs on every push and pull request:
 
 - `test`: `npm test` on Node `22.x` and `lts/*` (no install step: zero dependencies). Any failing test fails the build.
-- `e2e`: on Node `22.x`, runs `npm install`, then `npx playwright install --with-deps chromium`, then `npm run e2e`. Output is tee'd to `e2e-output.log`, which is uploaded as the `e2e-output` artifact (kept 7 days) when the job fails. Any failing journey fails the build.
+- `e2e`: on Node `22.x`, runs `npm ci` (the committed lockfile), restores the Playwright browser cache (key `<OS>-playwright-<version>`), installs Chromium through `.github/scripts/ci-retry.sh` (3 attempts, 15 s apart; the full install on a cache miss, `install-deps` only on a hit), then `npm run e2e`. Output is tee'd to `e2e-output.log`, which is uploaded as the `e2e-output` artifact (kept 7 days) when the job fails. Any failing journey fails the build.
 - `docker`: runs `docker compose build`, then `up -d --wait`, and checks that `/api/health` reports `status` and `db` as `ok`. It then registers a user and uploads a PDF as the seeded admin. Next it runs `docker compose down` (keeping volumes) and `up` again, and checks that the user can still log in and the upload is byte-identical. Container logs are always printed, and the stack is torn down with `down -v`. This job is the proof for LMS-1 AC2.
 
 Every `run:` step uses `shell: bash` (workflow-level `defaults`), which GitHub runs as
@@ -248,3 +248,67 @@ the dev-sandbox global install together.
 | Uploads fail with 500 | Free space on the `lms-uploads` volume (`docker system df -v`). Max upload is 500 MB. |
 | Reset links point at the wrong host | Set `PUBLIC_URL`. |
 | `database is locked` during backup | Rare; the backup waits up to 10 s. Re-run it. |
+
+## 11. Data notes after upgrading to 1.2.0
+
+Run the queries with the same snippet pattern as section 8 (Compose: `docker compose exec -T lms node
+--disable-warning=ExperimentalWarning - <<'JS' ... JS`; without Docker: `LMS_DB=/path/to/data.db node
+--disable-warning=ExperimentalWarning -`). Take a backup first (section 5) before any `UPDATE`.
+
+### Emails left untrimmed after a collision (LMS-10)
+
+On start, a migration trims whitespace around every stored user email. It skips a row when another row already has
+the same address once trimmed (case-insensitively), because trimming it would break the unique index. The server then
+logs a count only, at **every** start until it is fixed:
+
+```
+LMS-10: 2 user email(s) with surrounding whitespace left untrimmed because the trimmed address is already in use
+```
+
+Such a user cannot sign in: login trims the typed email and finds the other row. Find them:
+
+```js
+const { DatabaseSync } = require('node:sqlite');
+const db = new DatabaseSync(process.env.LMS_DB);
+db.exec('PRAGMA busy_timeout = 5000');
+console.table(db.prepare(`
+  SELECT u.id, '[' || u.email || ']' AS email, u.name, u.role, u.active, u.created_at,
+         o.id AS clashes_with_id, o.name AS clashes_with_name
+  FROM users u JOIN users o ON o.id <> u.id
+   AND trim(o.email, ' \t\n\r\v\f') = trim(u.email, ' \t\n\r\v\f') COLLATE NOCASE
+  WHERE u.email <> trim(u.email, ' \t\n\r\v\f')`).all());
+```
+
+Both rows of a pair can show up when both are untrimmed variants; the brackets make the whitespace visible.
+Decide per pair which account is real, then either:
+- **give the duplicate a different valid address**: `UPDATE users SET email = ? WHERE id = ?` (bound parameters: the
+  new address, the id of the untrimmed row), or
+- **deactivate it**: `UPDATE users SET active = 0 WHERE id = ?` (it cannot sign in anyway; keep it if it owns
+  enrolments or progress you need), then fix its address as above when the person needs access again.
+
+Restart the app: when no row is left untrimmed, the warning disappears (the migration is idempotent and retries on every start).
+
+### Legacy video lessons without a duration (LMS-16)
+
+Since 1.2.0 a video completes only against the staff-set `lessons.duration_sec` (the browser's value is ignored). A
+video lesson with `duration_sec = 0` still saves resume position and watch time, but **cannot be completed**, so
+learners cannot finish that course or get its certificate. The demo seed has none; older databases can. List them:
+
+```js
+const { DatabaseSync } = require('node:sqlite');
+const db = new DatabaseSync(process.env.LMS_DB);
+db.exec('PRAGMA busy_timeout = 5000');
+console.table(db.prepare(`
+  SELECT l.id AS lesson_id, l.title AS lesson, m.title AS module, c.id AS course_id, c.title AS course, c.published
+  FROM lessons l JOIN modules m ON m.id = l.module_id JOIN courses c ON c.id = m.course_id
+  WHERE l.type = 'video' AND l.duration_sec = 0 ORDER BY c.id, m.position, l.position`).all());
+```
+
+**How staff fix it (preferred, no SQL):** an admin or instructor opens the course builder, clicks **Edit** on the
+lesson, confirms the **Duration** field (pre-filled from the video's metadata when the browser can read it; otherwise
+type seconds, `m:ss` or `h:mm:ss`) and saves. Until a length is set, even a title-only edit returns 400 `Video lessons
+need a duration (duration_sec > 0)`. Time a learner already watched counts on their next heartbeat after the length is set.
+The course builder does not flag these lessons yet (backlog LMS-22), so use the query above to find them.
+
+Completions earned through the old heartbeat or duration exploits (before 1.2.0) are not revoked: nothing recorded how
+they were earned. Past certificates stay valid.

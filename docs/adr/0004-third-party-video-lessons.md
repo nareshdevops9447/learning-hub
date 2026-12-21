@@ -1,6 +1,7 @@
 # ADR-0004: Third-party (YouTube / Vimeo) video lessons feed the existing server-capped heartbeat
 
 - **Status:** Proposed, Sprint 2 spike LMS-13, 2026-12-01. **Peer review done** (backend-developer, T12, `docs/adr/0004-review-backend.md`): direction agreed; one Critical pre-existing flaw found (per-request grace in the heartbeat cap) and folded into the prerequisite below. Review edits applied by tech-lead, T11, 2026-12-01.
+- **Prerequisites implemented and verified (sprint-2, 2026-12-21):** the per-request +1 s grace is removed (LMS-20). The client `duration` is ignored, a heartbeat never writes `lessons`, and `duration_required` is returned (LMS-16). Evidence: `test/video-integrity.test.js` (LMS-20 AC1-4, LMS-16 AC1-7) and `test/e2e/video-integrity.e2e.cjs` (LMS-16 UI AC8-11), with tech-lead review T19 in `docs/scrum/sprints/sprint-2-review-tech.md`. Consequence: the "server cap holds" claim in (c) is now true on sprint-2. The ADR stays **Proposed** until the four stakeholder questions (Sprint 3 planning) are decided.
 - **Story:** LMS-13 (spike), unblocks LMS-4
 
 ## Context

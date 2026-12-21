@@ -5,8 +5,8 @@ Zero runtime dependencies: Node.js ≥ 22.13 (built-in `node:http` + `node:sqlit
 
 ```bash
 npm start          # http://localhost:3000  (creates data.db with demo data on first run)
-npm test           # API tests (node:test, no install needed)
-npm run e2e        # Playwright browser journeys (see "Testing"; needs Playwright + Chromium)
+npm test           # API tests, 191 tests (node:test, no install needed)
+npm run e2e        # Playwright browser journeys, 62 tests (see "Testing"; needs Playwright + Chromium)
 npm run reset      # wipe the database and reseed
 ```
 
@@ -28,6 +28,7 @@ deactivate the seeded accounts before exposing the service** (see the [runbook](
 - Upload videos/PDFs (stored in `uploads/`, streamed with HTTP Range so seeking works) or paste a video URL
 - Sequential mode: each item unlocks only when the previous one is complete (enforced server-side)
 - Draft / published courses, categories, levels, catalog search
+- **Duration field** (LMS-16): the lesson editor asks staff for each video's length as seconds (`270`), `m:ss` (`4:30`) or `h:mm:ss` (`1:04:30`), from 1 second to 24 hours, and shows what will be saved. It is pre-filled from the video's metadata and can be overwritten. Learners see a notice when a video has no length yet.
 
 **Progress tracking (per user)**
 - Video resume: the last position is saved, and the next visit continues from there
@@ -54,6 +55,11 @@ deactivate the seeded accounts before exposing the service** (see the [runbook](
   - completing a reset sets the new password, clears the lock and **revokes all of that user's sessions**. It does not log the user in and does not reactivate a deactivated account.
 - The login page says "Forgot your password? Ask your administrator for a reset link."
 - Set `PUBLIC_URL` in production so reset links use the right origin (otherwise it comes from the request `Host` header).
+
+**Input validation** (LMS-10, LMS-11)
+- Emails on Register and Add user must look like `name@host.tld` (at most 254 characters). They are stored trimmed and lower-cased, and a concurrent duplicate returns 409, not 500.
+- The Assign learners due date must be a real calendar date (`YYYY-MM-DD`); a past date is allowed and shows overdue at once.
+- The forms show errors inline next to the field (`aria-invalid`, focus moves to the field), keep what was typed, and disable the button while the request runs. Toasts are announced to screen readers.
 
 **Assessments**
 - Single-choice, multiple-choice and true/false questions with points
@@ -153,7 +159,7 @@ Playwright is the project's only dependency, and it is a **devDependency** pinne
 kept out of `npm test` and out of the Docker image. On a fresh machine or in CI, install it first:
 
 ```bash
-npm install                          # installs the playwright devDependency
+npm ci                               # installs the locked playwright devDependency
 npx playwright install chromium      # downloads the browser (add --with-deps on a bare Linux host)
 npm run e2e
 ```
@@ -162,6 +168,10 @@ npm run e2e
 `NODE_PATH`, so those install steps are skipped there.) The specs are CommonJS (`*.e2e.cjs`) for that reason.
 The e2e suite needs no network: the seed video host is intercepted and served from `test/e2e/fixtures/sample.mp4`.
 
+The e2e harness (`test/e2e/helpers.cjs`) starts one server per spec file on a free port. It protects against orphan
+servers: the server child watches its stdin pipe and exits when the test process dies (even by SIGKILL), and the test
+process kills its servers on exit and on SIGINT/SIGTERM/SIGHUP.
+
 ### CI
 
 `.github/workflows/ci.yml` runs on every push and pull request:
@@ -169,10 +179,15 @@ The e2e suite needs no network: the seed video host is intercepted and served fr
 | Job | What it does |
 |---|---|
 | `test` | `npm test` on Node `22.x` and `lts/*` (no install step). |
-| `e2e` | `npm install`, `npx playwright install --with-deps chromium`, `npm run e2e` on Node 22; uploads the run output on failure. |
+| `e2e` | `npm ci` (installs exactly the locked tree), caches the Playwright browsers by OS and Playwright version, installs Chromium through the retry script (full install on a cache miss, OS dependencies only on a hit), then `npm run e2e` on Node 22; uploads the run output on failure. |
 | `docker` | `docker compose build` and `up --wait`, checks `/api/health`, registers a user and uploads a file (logging in as the seeded `admin@lms.local`), then `down` / `up` and checks both persisted in the volumes. |
 
-## API reference (Sprint 1 additions)
+- **Lockfile and `npm ci`:** `package-lock.json` is committed. Use `npm ci` in CI and for clean installs; it fails if the lockfile and `package.json` disagree. Keep the two `version` fields in `package.json` and the lockfile root (`packages[""]`) equal when you release.
+- **Retry and cache** (LMS-14): both Playwright install steps run through `.github/scripts/ci-retry.sh`, which tries up to 3 times, 15 s apart, and fails with `exit 1` after the third failure. Usage: `bash .github/scripts/ci-retry.sh <command> [args...]`. The browser cache key is `<OS>-playwright-<pinned version>`, so bumping the pin downloads fresh browsers.
+- **Dependabot** (LMS-12): `.github/dependabot.yml` proposes weekly updates for the Docker base image (Node major bumps are ignored), npm and GitHub Actions. GitHub reads it from the default branch, so it starts once merged to `main`. `pull_request` is unfiltered so those PRs run every job.
+- `test/ci-config.test.js` (part of `npm test`) guards the workflow, the retry script and the Dependabot file.
+
+## API reference (Sprint 1 and 2 additions)
 
 JSON in and out. Authenticated routes take `Authorization: Bearer <token>` (from `POST /api/auth/login`).
 Errors are `{ "error": "<message>" }` with the HTTP status. The existing course, lesson, quiz, report and
@@ -239,6 +254,26 @@ Admin, instructor, manager (own team only). Body `{ "user_ids": [4, 5], "course_
 `user_ids` must be a non-empty array of positive integer ids; anything else (`"45"`, `{}`, `null`, `[]`, `["x"]`)
 returns **400** `user_ids must be a non-empty array of user ids` before any write.
 
+All validation runs before any lookup or write, so a 400 saves nothing. In this order:
+- **400** `Due date must be a valid date (YYYY-MM-DD)` (LMS-11): `due_date` may be omitted, `null` or `""` (no due date);
+  anything else must be a real calendar date in exactly that format (`2026-02-30`, `2026-13-45`, numbers and arrays are refused).
+  Past dates are accepted.
+- **400** `user_ids must be a non-empty array of user ids` (see above).
+- **400** `Unknown user id: 99, 100` (T19 n1): one or more ids do not exist. A **manager** now gets this 400, not 403,
+  for a non-existent id; a real user outside their team still returns **403** `You can only assign your own team`.
+
+### Other validation messages (Sprint 2)
+
+| Route | Status and message | When |
+|---|---|---|
+| `POST /api/auth/register`, `POST /api/users` | **400** `Enter a valid email address` | The email is not a string, is longer than 254 characters, or is not `name@host.tld` without spaces (LMS-10). It is trimmed and lower-cased before it is saved. A missing email keeps the old "required" message; a duplicate is **409**. |
+| `PUT /api/users/:id` (admin) | **400** `Password must be at least 6 characters` | A `password` that is not a string of 6 or more characters. Omitted, `null` or `""` means no password change. Nothing is saved on a 400. |
+| `POST /api/modules/:id/lessons`, `PUT /api/lessons/:id` | **400** `Lesson type must be video, text or pdf` | Any other `type` (LMS-16; previously a 500 from the CHECK constraint). |
+| same | **400** `Video lessons need a duration (duration_sec > 0)` | See "Video lessons and heartbeats". |
+
+`PUT /api/users/:id` with a valid new password also clears the lock and failed-login count and **revokes all of that
+user's other sessions** (the admin's own session is kept), in one transaction (LMS-9).
+
 ### Video lessons and heartbeats (LMS-16, LMS-20; changed)
 
 `POST /api/modules/:id/lessons` and `PUT /api/lessons/:id` (admin, instructor; learners get **403**) validate
@@ -271,13 +306,14 @@ server/server.js         router, auth (bearer sessions, lockout, reset links), R
 server/notifications.js  getNotifications(user): due-date notifications computed per request (ADR-0002)
 public/                  index.html, app.js (hash-routed SPA incl. reset page and notifications bell),
                          styles.css (light/dark, responsive)
-test/*.test.js           npm test: api (locking, anti-skip, grading, certificates, permissions), appraisals,
-                         auth (lockout, reset links), health, notifications
-test/e2e/                npm run e2e: helpers.cjs (shared Playwright harness), *.e2e.cjs specs
-                         (journeys, auth, notifications), fixtures/sample.mp4
+test/*.test.js           npm test (191): api (locking, anti-skip, grading, certificates, permissions), appraisals,
+                         auth (lockout, reset links), health, notifications, users (LMS-9/10), enrollments
+                         (LMS-11, BUG-3), sql-scope (LMS-8), video-integrity (LMS-16/20), ci-config (workflow guards)
+test/e2e/                npm run e2e (62): helpers.cjs (shared Playwright harness), *.e2e.cjs specs
+                         (journeys, auth, notifications, validation, video-integrity), fixtures/sample.mp4
 scripts/                 backup.sh, restore.sh (also shipped in the Docker image)
 Dockerfile, docker-compose.yml, .dockerignore
-.github/workflows/ci.yml CI: test, e2e, docker jobs
+.github/workflows/ci.yml CI: test, e2e, docker jobs; .github/scripts/ci-retry.sh; .github/dependabot.yml
 docs/                    adr/ (decisions), ops/runbook.md, scrum/ (backlog, sprints, retros),
                          design/ (UX specs), qa/ (test plans, bugs)
 ```
@@ -291,9 +327,10 @@ Key tables: `users` (incl. `failed_logins`, `locked_until`), `courses`, `modules
 - [ADR-0001](docs/adr/0001-dev-dependencies-for-testing.md): dev-only dependencies for testing (Playwright); zero runtime dependencies stays.
 - [ADR-0002](docs/adr/0002-computed-notifications.md): in-app notifications are computed at request time, not stored.
 - [ADR-0003](docs/adr/0003-account-lockout-and-reset-tokens.md): account lockout state and admin-issued reset tokens.
+- [ADR-0004](docs/adr/0004-third-party-video-lessons.md) (**Proposed**): YouTube/Vimeo lessons feeding the server-capped heartbeat. Not implemented.
 
 ## Production notes
 - Run it behind HTTPS (the Compose `https` profile with Caddy, or nginx). Set `PUBLIC_URL` and, as needed, `PORT` and `LMS_DB`.
 - Change or deactivate the demo accounts, schedule `scripts/backup.sh` and copy the archives off the host. See the [runbook](docs/ops/runbook.md).
-- For large video libraries, put files on S3 or a CDN and paste their URLs. YouTube/Vimeo embeds would need a player adapter that reports progress.
+- For large video libraries, put files on S3 or a CDN and paste their URLs. YouTube/Vimeo embeds would need a player adapter that reports progress (see ADR-0004, Proposed).
 - SQLite works for hundreds of concurrent users. The SQL is portable to Postgres if you need more.
