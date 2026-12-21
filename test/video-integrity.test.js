@@ -310,6 +310,19 @@ test('LMS-16 AC6: non-video lessons accept an omitted or 0 duration_sec; any val
   assert.equal(lessonRow(id).title, 'renamed');
 });
 
+test('T19 n3: an unknown lesson type returns 400 on create and update, and nothing is saved', async () => {
+  const { mod, videos: [v] } = await course([100]);
+  const before = lessonCount(mod);
+  for (const type of ['bogus', 'VIDEO', 42]) {
+    const c = await call(adminT, 'POST', `/api/modules/${mod}/lessons`, { title: 'x', type, duration_sec: 10 });
+    assert.deepEqual([c.status, c.data.error], [400, 'Lesson type must be video, text or pdf'], `create ${type}`);
+    const u = await call(adminT, 'PUT', `/api/lessons/${v}`, { type, title: 'changed' });
+    assert.deepEqual([u.status, u.data.error], [400, 'Lesson type must be video, text or pdf'], `update ${type}`);
+  }
+  assert.equal(lessonCount(mod), before);
+  assert.deepEqual([lessonRow(v).type, lessonRow(v).title], ['video', 'V']);
+});
+
 test('LMS-16 AC7: learners get 403 on lesson create and update', async () => {
   const { mod, videos: [v] } = await course([100]);
   assert.equal((await call(leo.token, 'POST', `/api/modules/${mod}/lessons`, { title: 'x', type: 'video', duration_sec: 10 })).status, 403);

@@ -166,3 +166,19 @@ test('BUG-3: a non-array or empty user_ids, or a non-integer id, returns 400 and
   assert.equal((await call(tokens.manager, 'POST', '/api/enrollments', { user_ids: [a.id], course_id: course.id })).status, 200);
   assert.equal(count(), 1);
 });
+
+test('T19 n1: an unknown or unsafe user id returns 400 and writes no enrollment, also when mixed with a valid id (all roles)', async () => {
+  const { tokens, adminT } = await setup();
+  const course = (await call(adminT, 'POST', '/api/courses', { title: 'n1 course', published: true })).data;
+  const a = await learner();
+  const count = () => db.prepare('SELECT COUNT(*) AS n FROM enrollments WHERE course_id = ?').get(course.id).n;
+  const CASES = [[[99999], 'Unknown user id: 99999'], [[a.id, 99999], 'Unknown user id: 99999'],
+    [[2 ** 53], 'user_ids must be a non-empty array of user ids'], [[a.id, 2 ** 53 + 2], 'user_ids must be a non-empty array of user ids']];
+  for (const role of ['admin', 'instructor', 'manager']) {
+    for (const [user_ids, error] of CASES) {
+      const r = await call(tokens[role], 'POST', '/api/enrollments', { user_ids, course_id: course.id });
+      assert.deepEqual([r.status, r.data.error], [400, error], `${role}: ${JSON.stringify(user_ids)}`);
+      assert.equal(count(), 0);
+    }
+  }
+});

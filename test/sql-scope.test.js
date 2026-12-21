@@ -71,11 +71,19 @@ function readLiteral(src, i) {
   }
   return { end: i + 1, exprs };
 }
-/** The identifier has its allowed definition, and every assignment to it in the file is that definition. */
+/**
+ * The identifier has its pinned definition, and every other mention of it in the file is a `${id}` use: no
+ * reassignment (`=`, `+=`), destructuring or parameter of the same name can feed it. Whole-line comments are skipped.
+ */
 function allowedDefinition(src, id, defs) {
   if (!defs.every(re => re.test(src))) return false;
-  const lines = src.split('\n').filter(l => new RegExp(String.raw`\b${id}\s*=(?![=>])`).test(l));
-  return lines.every(l => defs.some(re => re.test(l)));
+  const mentions = new RegExp(String.raw`\b${id}\b`);
+  return src.split('\n').every(line => {
+    if (/^\s*(\/\/|\/?\*)/.test(line)) return true;
+    let rest = line;
+    for (const re of defs) rest = rest.replace(re, '');
+    return !mentions.test(rest.replaceAll('${' + id + '}', ''));
+  });
 }
 function sqlInterpolationProblems(file, src) {
   const problems = []; const allowed = ALLOWED_IDS[file] || {};
@@ -122,6 +130,15 @@ test('review m1: the guard flags interpolated or concatenated values (planted ex
     "const where = b.filter; db.prepare(`SELECT * FROM appraisals ${where}`).all();",
     "const where = u.role === 'admin' ? '' : 'WHERE a.employee_id = ? OR a.reviewer_id = ?';\n" +
       "const x = 1; where = 'WHERE id = ' + p.id; db.prepare(`SELECT * FROM appraisals ${where}`).all();",
+    // T19 n2: compound assignment, destructuring and a parameter that shadows an allow-listed name
+    "const where = u.role === 'admin' ? '' : 'WHERE a.employee_id = ? OR a.reviewer_id = ?';\n" +
+      "where += ' OR 1=' + b.x; db.prepare(`SELECT * FROM appraisals ${where}`).all();",
+    "const where = u.role === 'admin' ? '' : 'WHERE a.employee_id = ? OR a.reviewer_id = ?';\n" +
+      "({ where } = b); db.prepare(`SELECT * FROM appraisals ${where}`).all();",
+    "const where = u.role === 'admin' ? '' : 'WHERE a.employee_id = ? OR a.reviewer_id = ?';\n" +
+      "function f(where) { return db.prepare(`SELECT * FROM appraisals ${where}`).all(); }",
+    "const where = u.role === 'admin' ? '' : 'WHERE a.employee_id = ? OR a.reviewer_id = ?'; where = b.x;\n" +
+      "db.prepare(`SELECT * FROM appraisals ${where}`).all();",
     "db.prepare('SELECT * FROM users WHERE id = ' + id).get();",
     "const sql = `SELECT ${x}`; db.prepare(sql).get();",
     "const LIST = `SELECT ${x}`; db.prepare(LIST).get();",

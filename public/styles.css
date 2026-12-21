@@ -185,3 +185,8 @@ input[aria-invalid="true"]:focus-visible { outline-offset: 2px; }
 #lfDuration { font-variant-numeric: tabular-nums; }
 #durNotice .alert { margin: 0; }
 #durNotice:empty { display: none; }
+/* Sprint 2 UX review, LMS-16 section (docs/design/sprint-2-ux-review.md):
+   n1: native file inputs ran 3px past the lesson card at 375px; let them shrink to the row.
+   n2: while the Duration field shows an error, hide the neutral hint that repeated it (the error already says how to fix it). */
+#lf input[type="file"] { max-width: 100%; min-width: 0; }
+#lfDuration[aria-invalid="true"] ~ #lfDurHint { display: none; }

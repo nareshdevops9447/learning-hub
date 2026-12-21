@@ -8,10 +8,10 @@ Course builder → a course → **+ Lesson** or **Edit** on a lesson (`#lf` in `
 
 - `<label for="lfDuration">Duration</label>` + `<input id="lfDuration" aria-required="true">`. It is a **text input**, not `type="number"`, so that both forms below work. When Type is not `video`, the field is hidden **and disabled**, so it is not sent and not checked.
 - **Accepted formats.** Whole seconds (`270`), `m:ss` (`4:30`; minutes may be above 59, e.g. `90:00`), or `h:mm:ss` (`1:04:30`). The range is 1 s to 24 h (86400 s, the server limit). The client always sends an integer `duration_sec`.
-- **Why text rather than a number input:** staff read lengths off players as `4:30`, not `270`. A number input would force a conversion, and a three-box h/m/s widget is heavier at 375px and with screen readers. A text field plus a live "Saved as…" hint shows exactly what is sent, so there is no doubt.
+- **Why text rather than a number input:** staff read lengths off players as `4:30`, not `270`. A number input would force a conversion, and a three-box h/m/s widget is heavier at 375px and with screen readers. A text field plus a live "Will be saved as…" hint shows exactly what is sent, so there is no doubt.
 - **Hint** (`#lfDurHint`, `.field-hint`, in `aria-describedby`, not a live region):
   - empty: *Seconds (270) or minutes:seconds (4:30).*
-  - valid: *Saved as 270 seconds (4:30).*
+  - valid: *Will be saved as 270 seconds (4:30).*
   - not parseable: *Use seconds (270), m:ss (4:30) or h:mm:ss (1:04:30).*
   - out of range: *Between 1 second and 24 hours.*
 - **Pre-fill.** When the video URL changes (`change`) or an upload finishes, the browser probes the video's metadata and fills the field as `m:ss`/`h:mm:ss`. A probe status line (`#lfDurStatus`, `role="status"`) says *Reading the length from the video…*, then *Filled in from the video. Check it before saving.* or, on failure, *Couldn't read the length from this video. Enter it yourself.* (the field stays empty). A failed probe clears only a value that the probe itself filled, never one the instructor typed. When a newer URL is probed, the older result is dropped.

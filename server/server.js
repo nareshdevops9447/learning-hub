@@ -360,11 +360,14 @@ route('DELETE', '/api/modules/:id', roles(...STAFF), (req, res, p) => {
 
 const LESSON_FIELDS = ['title', 'type', 'video_url', 'content', 'attachment_url', 'duration_sec', 'position'];
 const MAX_VIDEO_SEC = 86400; // 24 h
+const LESSON_TYPES = ['video', 'text', 'pdf']; // the lessons.type CHECK constraint
 /**
- * duration_sec is the only duration video completion trusts (LMS-16), so it must be valid on the saved row:
- * an integer 1..86400 for a video, a non-negative integer for any other type. No coercion: "60", 12.5 and null are refused.
+ * Validate the saved row: a known type (else the CHECK constraint would 500), and duration_sec, the only duration video
+ * completion trusts (LMS-16): an integer 1..86400 for a video, a non-negative integer for any other type.
+ * No coercion: "60", 12.5 and null are refused.
  */
-function checkLessonDuration(type, sec) {
+function checkLesson(type, sec) {
+  if (!LESSON_TYPES.includes(type)) fail(400, 'Lesson type must be video, text or pdf');
   const ok = Number.isInteger(sec) && sec >= 0 && (type !== 'video' || (sec >= 1 && sec <= MAX_VIDEO_SEC));
   if (!ok) fail(400, 'Video lessons need a duration (duration_sec > 0)');
 }
@@ -373,7 +376,7 @@ route('POST', '/api/modules/:id/lessons', roles(...STAFF), async (req, res, p) =
   if (!db.prepare('SELECT 1 FROM modules WHERE id = ?').get(p.id)) fail(404, 'Module not found');
   const type = b.type || 'video';
   const durationSec = 'duration_sec' in b ? b.duration_sec : 0;
-  checkLessonDuration(type, durationSec);
+  checkLesson(type, durationSec);
   const pos = db.prepare('SELECT COALESCE(MAX(position),0)+1 AS n FROM lessons WHERE module_id = ?').get(p.id).n;
   const id = db.prepare(`INSERT INTO lessons (module_id, title, type, video_url, content, attachment_url, duration_sec, position)
     VALUES (?,?,?,?,?,?,?,?)`).run(p.id, b.title || 'New lesson', type, b.video_url || null, b.content || '',
@@ -386,7 +389,7 @@ route('PUT', '/api/lessons/:id', roles(...STAFF), async (req, res, p) => {
   // Validate the resulting row: a title-only edit of a legacy video with duration_sec = 0 is refused too.
   // An explicit duration_sec (even null) is checked as sent rather than falling back to the stored value.
   const next = Object.fromEntries(LESSON_FIELDS.map(f => [f, f === 'duration_sec' && f in b ? b[f] : b[f] ?? l[f]]));
-  checkLessonDuration(next.type, next.duration_sec);
+  checkLesson(next.type, next.duration_sec);
   const v = LESSON_FIELDS.map(f => next[f]);
   db.prepare(`UPDATE lessons SET ${LESSON_FIELDS.map(f => f + '=?').join(',')} WHERE id = ?`).run(...v, l.id);
   send(res, 200, db.prepare('SELECT * FROM lessons WHERE id = ?').get(l.id));
@@ -623,9 +626,11 @@ route('POST', '/api/enrollments', roles('admin', 'instructor', 'manager'), async
   // Validate before any lookup or write, so bad input changes nothing (past dates are allowed).
   const due = due_date === undefined || due_date === null || due_date === '' ? null : due_date;
   if (due !== null && !isIsoDate(due)) fail(400, 'Due date must be a valid date (YYYY-MM-DD)');
-  if (!Array.isArray(user_ids) || !user_ids.length || !user_ids.every(id => Number.isInteger(id) && id > 0)) {
+  if (!Array.isArray(user_ids) || !user_ids.length || !user_ids.every(id => Number.isSafeInteger(id) && id > 0)) {
     fail(400, 'user_ids must be a non-empty array of user ids');
   }
+  const unknown = user_ids.filter(uid => !db.prepare('SELECT 1 FROM users WHERE id = ?').get(uid));
+  if (unknown.length) fail(400, `Unknown user id: ${unknown.join(', ')}`);
   getCourse(course_id);
   if (req.user.role === 'manager') {
     for (const uid of user_ids) {

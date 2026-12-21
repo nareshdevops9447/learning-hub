@@ -46,20 +46,48 @@ async function waitForServer(base, child, timeoutMs = 15000) {
   throw new Error('LMS server did not become ready in time');
 }
 
+/*
+ * No orphan servers (T20). A spec file's `after` hook does not run when the test process is killed
+ * (runner SIGTERM/SIGINT, CI or agent timeout, SIGKILL, crash), and the server child then lives on
+ * with parent PID 1. Two layers stop that:
+ *  1. Parent-death watchdog, preloaded into the server process with --import (server/ is untouched):
+ *     the server's stdin is a pipe from this process, and the OS closes it however this process
+ *     dies (even SIGKILL), so the server sees EOF and exits.
+ *  2. In this process: on 'exit' and on SIGINT/SIGTERM/SIGHUP, SIGKILL every live server we started,
+ *     then let the signal take its normal course.
+ */
+const PARENT_WATCHDOG = 'data:text/javascript,' + encodeURIComponent(
+  "process.stdin.on('end',()=>process.exit(0));process.stdin.on('error',()=>process.exit(0));process.stdin.resume();");
+const liveServers = new Set();
+const killAll = () => { for (const c of liveServers) { try { c.kill('SIGKILL'); } catch { /* already gone */ } } liveServers.clear(); };
+let hooksInstalled = false;
+function installExitHooks() {
+  if (hooksInstalled) return;
+  hooksInstalled = true;
+  process.on('exit', killAll);
+  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+    process.once(sig, () => { killAll(); process.kill(process.pid, sig); });
+  }
+}
+
 /**
  * Start the LMS on a free port with a fresh temp database (never the repo data.db).
- * Returns { base, port, dbFile, stop, logs }.
+ * Returns { base, port, dbFile, stop, logs, pid }.
  */
 async function startServer() {
+  installExitHooks();
   const port = await freePort();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lms-e2e-'));
   const dbFile = path.join(dir, 'e2e.db');
   const logs = [];
-  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'server/server.js'], {
+  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', `--import=${PARENT_WATCHDOG}`, 'server/server.js'], {
     cwd: ROOT,
     env: { ...process.env, PORT: String(port), LMS_DB: dbFile },
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['pipe', 'pipe', 'pipe'],
   });
+  liveServers.add(child);
+  child.once('exit', () => liveServers.delete(child));
+  child.stdin.on('error', () => {});   // EPIPE if the server dies first: nothing to report
   child.stdout.on('data', d => logs.push(String(d)));
   child.stderr.on('data', d => logs.push(String(d)));
   const base = `http://127.0.0.1:${port}`;
@@ -74,7 +102,7 @@ async function startServer() {
     }
     fs.rmSync(dir, { recursive: true, force: true });
   };
-  return { base, port, dbFile, stop, logs };
+  return { base, port, dbFile, stop, logs, pid: child.pid };
 }
 
 /** Launch headless Chromium (one browser per spec file). Tracing is never started. */

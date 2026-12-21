@@ -419,7 +419,7 @@ function itemMeta(it) {
   if (it.kind === 'quiz') return `${it.question_count} questions · pass ${it.pass_mark}%${it.best_score != null ? ` · best ${it.best_score}%` : ''}`;
   if (it.type === 'video') {
     const pct = it.watched_duration ? Math.min(100, Math.round(it.watched_seconds / it.watched_duration * 100)) : 0;
-    return `Video${it.duration_sec ? ' · ' + fmtTime(it.duration_sec) : ''}${pct && !it.completed ? ` · ${pct}% watched` : ''}`;
+    return `Video${it.duration_sec ? ' · ' + fmtDuration(it.duration_sec) : ''}${pct && !it.completed ? ` · ${pct}% watched` : ''}`;
   }
   return it.type === 'pdf' ? 'Document' : 'Reading';
 }
@@ -523,16 +523,25 @@ on('/lesson/:id', async (view, id) => {
   const v = $('#vid');
   let lastT = null, pending = 0, completed = !!l.completed, watched = l.watched_seconds || 0;
   // LMS-16: a lesson without a staff-set duration cannot complete (fail closed). Non-blocking: the video still plays.
-  const durationNotice = () => {
-    const n = $('#durNotice');
-    if (!n || n.textContent) return;
-    n.innerHTML = `<div class="alert warn">This video can't be marked complete until your instructor sets its length.</div>`;
+  // Tech-lead n4: with no staff-set length there is no meaningful "Watched %" (the browser's length is not trusted),
+  // so the bar is hidden and the label says why, consistent with the notice. Lessons with a duration are unchanged.
+  let noDuration = false;
+  const setNoDuration = (on) => {
+    if (on === noDuration) return;
+    noDuration = on;
+    const n = $('#durNotice'), st = $('#watchStatus');
+    n.innerHTML = on ? `<div class="alert warn">This video can't be marked complete until your instructor sets its length.</div>` : '';
+    $('#watchBar').hidden = on;
+    if (!completed) { st.textContent = on ? 'Length not set' : `Watch ${Math.round(l.required_ratio * 100)}% to complete`; st.className = on ? 'badge warn' : 'badge'; }
+    updateUi(serverDur || v.duration);
   };
-  if (!completed && !(l.duration_sec > 0)) durationNotice();
+  let serverDur = l.duration_sec || 0;
   const updateUi = (dur) => {
+    if (noDuration) { $('#watchLabel').textContent = 'Progress is saved; completion needs the video length'; return; }
     const pct = dur ? Math.min(100, Math.round(watched / dur * 100)) : 0;
     $('#watchLabel').textContent = `Watched ${pct}%`; $('#watchBar').innerHTML = progressBar(pct);
   };
+  if (!completed && !(l.duration_sec > 0)) setNoDuration(true);
   v.addEventListener('loadedmetadata', () => {
     if (l.last_position && l.last_position < v.duration - 3) { v.currentTime = l.last_position; toast(`Resuming at ${fmtTime(l.last_position)}`); }
     updateUi(v.duration);
@@ -557,8 +566,9 @@ on('/lesson/:id', async (view, id) => {
     }
     try {
       const r = await api(`/api/lessons/${l.id}/progress`, { method: 'POST', body });
-      watched = r.watched_seconds; updateUi(r.duration || v.duration);
-      if (r.duration_required && !completed) durationNotice();
+      watched = r.watched_seconds; serverDur = r.duration || 0;
+      if (!completed) setNoDuration(!!r.duration_required || !(serverDur > 0));
+      updateUi(serverDur || v.duration);
       if (r.just_completed && !completed) {
         completed = true; $('#watchStatus').textContent = 'Completed'; $('#watchStatus').className = 'badge ok';
         toast('Lesson completed ✓'); revealNext(); onCourseProgress(r.course_progress);
@@ -796,14 +806,14 @@ on('/reports/:id', async (view, id) => {
     </div>
     <details class="card" style="margin-bottom:1rem"><summary><strong>Assign learners</strong></summary>
       <form id="assignForm" style="margin-top:.8rem"><div class="form-grid">
-        <div class="field"><label${assignable.length ? ' for="assignUsers"' : ''}>Learners</label>${assignable.length
-          ? `<select id="assignUsers" name="users" multiple size="5" aria-describedby="assignUsersHint">${assignable.map(u => `<option value="${u.id}">${esc(u.name)} (${esc(u.role)})</option>`).join('')}</select>
+        <div class="field">${assignable.length
+          ? `<label for="assignUsers">Learners</label><select id="assignUsers" name="users" multiple size="5" aria-describedby="assignUsersHint">${assignable.map(u => `<option value="${u.id}">${esc(u.name)} (${esc(u.role)})</option>`).join('')}</select>
           <div class="field-hint" id="assignUsersHint">Hold Ctrl (Cmd on Mac) to select more than one.</div>`
-          : '<p class="muted small" style="margin:.25rem 0 0">Everyone is already enrolled in this course.</p>'}</div>
+          : '<span style="display:block;font-size:.85rem;font-weight:600;margin-bottom:.25rem">Learners</span><p class="muted small" id="assignEmpty" style="margin:.25rem 0 0">Everyone is already enrolled in this course.</p>'}</div>
         <div class="field"><label for="assignDue">Due date (optional)</label><input id="assignDue" type="date" name="due_date">
           <div class="field-error" id="assignDueErr"></div>
           <div class="field-hint" id="assignDueHint"></div></div>
-      </div><button class="btn primary" id="assignBtn"${assignable.length ? '' : ' disabled'}>Assign course</button></form></details>
+      </div><button class="btn primary" id="assignBtn"${assignable.length ? '' : ' disabled aria-describedby="assignEmpty"'}>Assign course</button></form></details>
     <div class="card table-wrap"><table>
       <thead><tr><th>Learner</th><th style="min-width:140px">Progress</th>${r.items.map((it, i) => `<th title="${esc(it.title)}">${it.kind === 'quiz' ? 'Q' : 'L'}${i + 1}</th>`).join('')}<th>Due</th><th>Last active</th></tr></thead>
       <tbody>${r.learners.map(l => `<tr><td><a href="#/people/${l.id}">${esc(l.name)}</a></td>
@@ -1078,11 +1088,11 @@ on('/admin/course/:id', async (view, id) => {
     const box = $(`[data-lform="${moduleId}"]`);
     box.innerHTML = `<form class="stack" style="padding:1rem;border-top:1px solid var(--border)" id="lf">
       <div class="form-grid">
-        <div class="field"><label>Lesson title</label><input name="title" required value="${esc(l.title || '')}"></div>
-        <div class="field"><label>Type</label><select name="type">${['video', 'text', 'pdf'].map(t => `<option ${l.type === t ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+        <div class="field"><label for="lfTitle">Lesson title</label><input id="lfTitle" name="title" required value="${esc(l.title || '')}"></div>
+        <div class="field"><label for="lfType">Type</label><select id="lfType" name="type">${['video', 'text', 'pdf'].map(t => `<option ${l.type === t ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
       </div>
-      <div class="field" data-for="video"><label>Video — paste a URL (.mp4/.webm) or upload a file</label>
-        <div class="row"><input name="video_url" value="${esc(l.video_url || '')}" placeholder="https://…/video.mp4" style="flex:1"><input type="file" accept="video/*" data-up="video_url" style="width:auto"></div>
+      <div class="field" data-for="video"><label for="lfVideoUrl">Video — paste a URL (.mp4/.webm) or upload a file</label>
+        <div class="row"><input id="lfVideoUrl" name="video_url" value="${esc(l.video_url || '')}" placeholder="https://…/video.mp4" style="flex:1"><input type="file" aria-label="Upload a video file" accept="video/*" data-up="video_url" style="width:auto"></div>
         <div class="small muted" data-status="video_url"></div></div>
       <div class="field" data-for="video"><label for="lfDuration">Duration</label>
         <input id="lfDuration" name="duration" aria-required="true" autocomplete="off" spellcheck="false"
@@ -1090,10 +1100,10 @@ on('/admin/course/:id', async (view, id) => {
         <div class="field-error" id="lfDurErr"></div>
         <div class="field-hint" id="lfDurHint"></div>
         <div class="field-hint" id="lfDurStatus" role="status"></div></div>
-      <div class="field" data-for="pdf"><label>Document (PDF) or attachment</label>
-        <div class="row"><input name="attachment_url" value="${esc(l.attachment_url || '')}" style="flex:1"><input type="file" data-up="attachment_url" style="width:auto"></div>
+      <div class="field" data-for="pdf"><label for="lfAttachUrl">Document (PDF) or attachment</label>
+        <div class="row"><input id="lfAttachUrl" name="attachment_url" value="${esc(l.attachment_url || '')}" style="flex:1"><input type="file" aria-label="Upload a document" data-up="attachment_url" style="width:auto"></div>
         <div class="small muted" data-status="attachment_url"></div></div>
-      <div class="field"><label>Content / notes (supports # headings, **bold**, - lists)</label><textarea name="content">${esc(l.content || '')}</textarea></div>
+      <div class="field"><label for="lfContent">Content / notes (supports # headings, **bold**, - lists)</label><textarea id="lfContent" name="content">${esc(l.content || '')}</textarea></div>
       <div class="row"><button class="btn primary" id="lsave">${l.id ? 'Save lesson' : 'Add lesson'}</button><button type="button" class="btn" id="lcancel">Cancel</button></div></form>`;
     const f = $('#lf', box);
     // LMS-16: staff-set Duration (seconds, m:ss or h:mm:ss), pre-filled from the video probe. Spec: docs/design/LMS-16-duration-field.md
@@ -1105,7 +1115,7 @@ on('/admin/course/:id', async (view, id) => {
       durHint.textContent = !v ? 'Seconds (270) or minutes:seconds (4:30).'
         : n === null ? 'Use seconds (270), m:ss (4:30) or h:mm:ss (1:04:30).'
         : n < 1 || n > MAX_DURATION ? 'Between 1 second and 24 hours.'
-        : `Saved as ${n.toLocaleString()} seconds (${fmtDuration(n)}).`;
+        : `Will be saved as ${n.toLocaleString()} seconds (${fmtDuration(n)}).`;
     };
     dur.addEventListener('input', () => { autoFilled = false; setFieldError(dur, 'lfDurErr', ''); durStatus.textContent = ''; showParsed(); });
     const prefill = async (url) => {
