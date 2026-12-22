@@ -193,3 +193,10 @@ input[aria-invalid="true"]:focus-visible, select[aria-invalid="true"]:focus-visi
 
 /* LMS-18: admin password-change warning under #ufPw */
 #ufPwWarn { margin: .4rem 0 0; }
+
+/* LMS-22: builder lesson rows wrap instead of widening at 375px (badge + two buttons) */
+.item-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
+/* LMS-6: one fieldset per quiz question (named by an sr-only legend); no visual change */
+.qset { border: 0; margin: 0; padding: 0; min-width: 0; }
+#qsDrawHint strong { color: var(--text); font-weight: 600; }

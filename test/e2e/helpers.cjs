@@ -11,7 +11,6 @@ const assert = require('node:assert/strict');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const FIXTURE_VIDEO = path.join(__dirname, 'fixtures', 'sample.mp4');
-const VIDEO_HOST = 'commondatastorage.googleapis.com';
 
 /** Demo accounts seeded by server/db.js. */
 const USERS = {
@@ -111,28 +110,44 @@ async function launchBrowser() {
   return chromium.launch({ headless: true, args: ['--autoplay-policy=no-user-gesture-required'] });
 }
 
+/** Fulfil a request with a video file, with HTTP Range support so the <video> element can seek. */
+function fulfillVideo(route, video) {
+  const range = /bytes=(\d*)-(\d*)/.exec(route.request().headers().range || '');
+  const base = { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Access-Control-Allow-Origin': '*' };
+  if (range) {
+    const start = range[1] ? Number(range[1]) : 0;
+    const end = range[2] ? Math.min(Number(range[2]), video.length - 1) : video.length - 1;
+    return route.fulfill({ status: 206, body: video.subarray(start, end + 1), headers: { ...base, 'Content-Range': `bytes ${start}-${end}/${video.length}` } });
+  }
+  return route.fulfill({ status: 200, body: video, headers: base });
+}
+
 /**
- * Serve the local fixture for the external seed-video host (with HTTP Range support so
- * the <video> element can seek), and abort every other non-local request so the suite
- * never depends on the network.
+ * Explicitly stub an external video URL (glob, e.g. 'https://media.example.test/**') on a page or context,
+ * serving test/e2e/fixtures/sample.mp4 (or `file`). Only explicitly stubbed external hosts are allowed (LMS-42).
+ * Page-level stubs take precedence over the harness's context-level guard below.
+ */
+async function stubVideo(target, glob, file = FIXTURE_VIDEO) {
+  const video = fs.readFileSync(file);
+  await target.route(glob, route => fulfillVideo(route, video));
+}
+
+/**
+ * Network guard (LMS-42): the app, its seed and the suite must never depend on the network.
+ * Local requests (the harness server, data:, blob:) pass. ANY other request that a test has not stubbed
+ * explicitly (with stubVideo() or its own page.route) is aborted AND recorded as an error on every page of
+ * the context, so the per-test no-error check (assertNoPageErrors, or a spec's own check of page.errors)
+ * fails with a message naming the host. Requests seen are also kept in context.externalRequests.
  */
 async function routeExternal(context, base) {
   const local = new URL(base).host;
-  const video = fs.readFileSync(FIXTURE_VIDEO);
+  context.externalRequests = [];
   await context.route('**/*', async (route) => {
     const url = new URL(route.request().url());
     if (url.host === local || url.protocol === 'data:' || url.protocol === 'blob:') return route.continue();
-    if (url.host === VIDEO_HOST) {
-      const range = /bytes=(\d*)-(\d*)/.exec(route.request().headers().range || '');
-      if (range) {
-        const start = range[1] ? Number(range[1]) : 0;
-        const end = range[2] ? Math.min(Number(range[2]), video.length - 1) : video.length - 1;
-        return route.fulfill({ status: 206, body: video.subarray(start, end + 1), headers: {
-          'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${end}/${video.length}`,
-          'Access-Control-Allow-Origin': '*' } });
-      }
-      return route.fulfill({ status: 200, body: video, headers: { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Access-Control-Allow-Origin': '*' } });
-    }
+    const msg = `external request to non-local host "${url.host}" (not stubbed by the test): ${url.href}`;
+    context.externalRequests.push(url.href);
+    for (const p of context.pages()) p.errors?.push(msg);
     return route.abort();
   });
 }
@@ -191,5 +206,5 @@ async function waitUntil(fn, { timeout = 20000, interval = 250, message = 'condi
 
 async function closePage(page) { await page.context().close(); }
 
-module.exports = { ROOT, FIXTURE_VIDEO, USERS, freePort, startServer, launchBrowser, routeExternal, newPage,
+module.exports = { ROOT, FIXTURE_VIDEO, USERS, freePort, startServer, launchBrowser, routeExternal, stubVideo, newPage,
   assertNoPageErrors, login, loginAs, apiFromPage, waitUntil, closePage };

@@ -6,6 +6,8 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { db, tx, hashPassword, verifyPassword } from './db.js';
 import { getNotifications } from './notifications.js';
+import { mountPaths } from './paths.js';
+import { drawCountError, drawIds, pickQuestions } from './quiz-draw.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC = path.join(ROOT, 'public');
@@ -216,8 +218,9 @@ const emailHint = (email) => {
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const INVALID_EMAIL = 'Enter a valid email address';
 /** Absent, falsy or blank after trimming: keeps the route's existing "required" message. */
-// LMS-17: length-only password rule, used by POST /api/users (register, reset and PUT keep their own checks).
-const passwordOk = (p) => typeof p === 'string' && p.length >= 6;
+// LMS-17/19: a string of 6+ characters that is not only whitespace. Never trimmed: it is hashed exactly as sent.
+// Used by register, reset, POST /api/users and PUT /api/users/:id.
+const passwordOk = (p) => typeof p === 'string' && p.length >= 6 && /\S/.test(p);
 // LMS-25: role allow-list, case-sensitive, no coercion (the users.role CHECK stays as a backstop).
 const ROLES = ['learner', 'instructor', 'manager', 'admin'];
 const roleOk = (r) => typeof r === 'string' && ROLES.includes(r);
@@ -247,17 +250,17 @@ route('POST', '/api/auth/reset/check', async (req, res) => {
 route('POST', '/api/auth/reset', async (req, res) => {
   const { token, password } = await readJson(req);
   const r = findReset(token) || fail(400, INVALID_RESET);
-  if (String(password ?? '').length < 6) fail(400, 'Password must be at least 6 characters');
+  if (!passwordOk(password)) fail(400, 'Password must be at least 6 characters'); // before the tx: the token stays usable
   tx(() => {
     if (db.prepare(`UPDATE password_resets SET used_at = datetime('now') WHERE id = ? AND used_at IS NULL`).run(r.id).changes !== 1) fail(400, INVALID_RESET);
-    db.prepare('UPDATE users SET password_hash = ?, failed_logins = 0, locked_until = NULL WHERE id = ?').run(hashPassword(String(password)), r.user_id);
+    db.prepare('UPDATE users SET password_hash = ?, failed_logins = 0, locked_until = NULL WHERE id = ?').run(hashPassword(password), r.user_id);
     db.prepare('DELETE FROM sessions WHERE user_id = ?').run(r.user_id);
   });
   send(res, 200, { ok: true });
 });
 route('POST', '/api/auth/register', async (req, res) => {
   const { name, email: rawEmail, password } = await readJson(req);
-  if (!name || missingEmail(rawEmail) || !password || String(password).length < 6) fail(400, 'Name, email and a password of 6+ characters are required');
+  if (!name || missingEmail(rawEmail) || !passwordOk(password)) fail(400, 'Name, email and a password of 6+ characters are required');
   const email = normEmail(rawEmail);
   if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(email)) fail(409, 'Email already registered');
   const id = insertUser('Email already registered', () => db.prepare(`INSERT INTO users (name, email, password_hash, role) VALUES (?,?,?, 'learner')`)
@@ -465,7 +468,7 @@ route('POST', '/api/lessons/:id/complete', auth, (req, res, p) => {
 // ======================================================================
 // Routes: quizzes (assessment / appraisal of learning)
 // ======================================================================
-const QUIZ_FIELDS = ['title', 'description', 'pass_mark', 'max_attempts', 'time_limit_min', 'shuffle', 'position'];
+const QUIZ_FIELDS = ['title', 'description', 'pass_mark', 'max_attempts', 'time_limit_min', 'shuffle', 'position', 'draw_count'];
 route('POST', '/api/modules/:id/quizzes', roles(...STAFF), async (req, res, p) => {
   const b = await readJson(req);
   if (!db.prepare('SELECT 1 FROM modules WHERE id = ?').get(p.id)) fail(404, 'Module not found');
@@ -476,6 +479,10 @@ route('POST', '/api/modules/:id/quizzes', roles(...STAFF), async (req, res, p) =
 route('PUT', '/api/quizzes/:id', roles(...STAFF), async (req, res, p) => {
   const b = await readJson(req);
   const q = db.prepare('SELECT * FROM quizzes WHERE id = ?').get(p.id) || fail(404, 'Quiz not found');
+  if ('draw_count' in b) { // LMS-6: validated against the pool as it is now; 400 before the UPDATE, so nothing is saved
+    const err = drawCountError(b.draw_count, db.prepare('SELECT COUNT(*) AS n FROM questions WHERE quiz_id = ?').get(q.id).n);
+    if (err) fail(400, err);
+  }
   db.prepare(`UPDATE quizzes SET ${QUIZ_FIELDS.map(f => f + '=?').join(',')} WHERE id = ?`).run(...QUIZ_FIELDS.map(f => b[f] ?? q[f]), q.id);
   send(res, 200, db.prepare('SELECT * FROM quizzes WHERE id = ?').get(q.id));
 });
@@ -505,35 +512,56 @@ route('GET', '/api/quizzes/:id', auth, (req, res, p) => {
       ...(staff ? { correct: parse(q.correct, []), explanation: q.explanation } : {}) }));
   const attempts = db.prepare(`SELECT id, started_at, submitted_at, score, passed FROM quiz_attempts
     WHERE quiz_id = ? AND user_id = ? ORDER BY id DESC`).all(item.id, req.user.id);
+  const open = attempts.find(a => !a.submitted_at);
   send(res, 200, { ...item, course: { id: course.id, title: course.title }, questions: staff ? questions : undefined,
-    question_count: questions.length, attempts });
+    question_count: questions.length,
+    questions_per_attempt: item.draw_count > 0 ? Math.min(item.draw_count, questions.length) : questions.length,
+    open_attempt: open ? { id: open.id, started_at: isoTime(open.started_at), deadline: attemptDeadline(item, open) } : null,
+    attempts });
 });
 
-/** Start an attempt: returns questions (answers hidden), shuffled if enabled. */
+const attemptDeadline = (quiz, at) => (quiz.time_limit_min ? new Date(sqlTime(at.started_at) + quiz.time_limit_min * 60000).toISOString() : null);
+
+/**
+ * Start (or resume) an attempt: returns questions with answers hidden. LMS-6: with draw_count > 0 a new attempt draws
+ * its questions once and stores the ids (question_ids, in display order); resuming returns that same draw.
+ * draw_count = 0 (and legacy attempts with question_ids NULL) keep the old behaviour: every question, shuffled per call.
+ * Synchronous after accessItem, so two concurrent starts cannot create two open attempts.
+ */
 route('POST', '/api/quizzes/:id/start', auth, (req, res, p) => {
   const { item } = accessItem(req.user, 'quiz', p.id);
   if (item.passed && !isStaff(req.user)) fail(400, 'You already passed this assessment');
   if (item.max_attempts > 0 && item.attempts_used >= item.max_attempts) fail(400, 'No attempts left');
+  const all = db.prepare('SELECT id, text, type, options, points FROM questions WHERE quiz_id = ? ORDER BY position, id').all(item.id)
+    .map(q => ({ ...q, options: parse(q.options, []) }));
   let open = db.prepare('SELECT * FROM quiz_attempts WHERE quiz_id = ? AND user_id = ? AND submitted_at IS NULL').get(item.id, req.user.id);
   if (!open) {
-    const id = db.prepare('INSERT INTO quiz_attempts (user_id, quiz_id) VALUES (?,?)').run(req.user.id, item.id).lastInsertRowid;
+    const drawn = item.draw_count > 0 ? JSON.stringify(drawIds(all.map(q => q.id), item.draw_count, item.shuffle)) : null;
+    const id = db.prepare('INSERT INTO quiz_attempts (user_id, quiz_id, question_ids) VALUES (?,?,?)').run(req.user.id, item.id, drawn).lastInsertRowid;
     open = db.prepare('SELECT * FROM quiz_attempts WHERE id = ?').get(id);
   }
-  let qs = db.prepare('SELECT id, text, type, options, points FROM questions WHERE quiz_id = ? ORDER BY position, id').all(item.id)
-    .map(q => ({ ...q, options: parse(q.options, []) }));
-  if (item.shuffle) qs = qs.sort(() => Math.random() - 0.5);
-  const deadline = item.time_limit_min ? new Date(sqlTime(open.started_at) + item.time_limit_min * 60000).toISOString() : null;
-  send(res, 200, { attempt_id: open.id, started_at: open.started_at, deadline, questions: qs });
+  let qs;
+  if (open.question_ids != null) qs = pickQuestions(all, JSON.parse(open.question_ids));
+  else qs = item.shuffle ? all.sort(() => Math.random() - 0.5) : all;
+  send(res, 200, { attempt_id: open.id, started_at: open.started_at, deadline: attemptDeadline(item, open), questions: qs, question_count: qs.length });
 });
 
+/**
+ * Grade an attempt. LMS-6: only the drawn questions (question_ids) are graded, shown in review and stored; answers to
+ * other questions are dropped. The body is read first, so the rest is synchronous (no double submit), and the
+ * attempt update and recomputeProgress share one transaction.
+ */
 route('POST', '/api/attempts/:id/submit', auth, async (req, res, p) => {
+  const body = await readJson(req);
   const at = db.prepare('SELECT * FROM quiz_attempts WHERE id = ? AND user_id = ?').get(p.id, req.user.id) || fail(404, 'Attempt not found');
   if (at.submitted_at) fail(400, 'Attempt already submitted');
   const { course, item } = accessItem(req.user, 'quiz', at.quiz_id);
-  const { answers = {} } = await readJson(req);
   const grace = 30_000;
   const late = item.time_limit_min && Date.now() > sqlTime(at.started_at) + item.time_limit_min * 60000 + grace;
-  const qs = db.prepare('SELECT * FROM questions WHERE quiz_id = ?').all(item.id);
+  const pool = db.prepare('SELECT * FROM questions WHERE quiz_id = ?').all(item.id);
+  const qs = at.question_ids != null ? pickQuestions(pool, JSON.parse(at.question_ids)) : pool;
+  let answers = body.answers ?? {};
+  if (at.question_ids != null) answers = Object.fromEntries(qs.filter(q => Object.hasOwn(answers, q.id)).map(q => [q.id, answers[q.id]]));
   let points = 0, max = 0;
   const review = qs.map(q => {
     const correct = parse(q.correct, []).slice().sort();
@@ -544,9 +572,11 @@ route('POST', '/api/attempts/:id/submit', auth, async (req, res, p) => {
   });
   const score = max ? Math.round((points / max) * 100) : 0;
   const passed = score >= item.pass_mark ? 1 : 0;
-  db.prepare(`UPDATE quiz_attempts SET submitted_at = datetime('now'), score = ?, points = ?, max_points = ?, passed = ?, answers = ? WHERE id = ?`)
-    .run(score, points, max, passed, JSON.stringify(answers), at.id);
-  const course_progress = recomputeProgress(req.user.id, course.id);
+  const course_progress = tx(() => {
+    db.prepare(`UPDATE quiz_attempts SET submitted_at = datetime('now'), score = ?, points = ?, max_points = ?, passed = ?, answers = ? WHERE id = ?`)
+      .run(score, points, max, passed, JSON.stringify(answers), at.id);
+    return recomputeProgress(req.user.id, course.id);
+  });
   send(res, 200, { score, points, max_points: max, passed: !!passed, late: !!late, pass_mark: item.pass_mark,
     attempts_left: item.max_attempts ? Math.max(0, item.max_attempts - item.attempts_used - 1) : null, review, course_progress });
 });
@@ -591,7 +621,7 @@ route('PUT', '/api/users/:id', roles('admin'), async (req, res, p) => {
   const u = db.prepare('SELECT * FROM users WHERE id = ?').get(p.id) || fail(404, 'User not found');
   // LMS-9: absent, null or "" = no password change. Validate before any write; hash outside the transaction.
   const setPw = !(b.password == null || b.password === '');
-  if (setPw && (typeof b.password !== 'string' || b.password.length < 6)) fail(400, 'Password must be at least 6 characters');
+  if (setPw && !passwordOk(b.password)) fail(400, 'Password must be at least 6 characters');
   if ('role' in b && !roleOk(b.role)) fail(400, ROLE_MSG); // LMS-25: omitted = unchanged; checked before the tx
   const hash = setPw ? hashPassword(b.password) : null;
   tx(() => {
@@ -633,27 +663,46 @@ const isIsoDate = (s) => {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
 };
 
+// Shared by POST /api/enrollments and the learning-path routes (ADR-0007 section 3). Each helper throws HttpError.
+const assignment = {
+  /** LMS-11: null for "no date", the date string if valid, else 400. */
+  parseDue(due_date) {
+    const due = due_date === undefined || due_date === null || due_date === '' ? null : due_date;
+    if (due !== null && !isIsoDate(due)) fail(400, 'Due date must be a valid date (YYYY-MM-DD)');
+    return due;
+  },
+  /** user_ids shape (400), unknown ids (400), then for a manager the team rule (403). `beforeTeamCheck` runs between the
+   *  unknown-id and team checks (POST /api/enrollments looks up its course there, which fixes the order of its errors). */
+  checkAssignees(actor, user_ids, beforeTeamCheck) {
+    if (!Array.isArray(user_ids) || !user_ids.length || !user_ids.every(id => Number.isSafeInteger(id) && id > 0)) {
+      fail(400, 'user_ids must be a non-empty array of user ids');
+    }
+    const unknown = user_ids.filter(uid => !db.prepare('SELECT 1 FROM users WHERE id = ?').get(uid));
+    if (unknown.length) fail(400, `Unknown user id: ${unknown.join(', ')}`);
+    if (beforeTeamCheck) beforeTeamCheck();
+    if (actor.role === 'manager') {
+      for (const uid of user_ids) {
+        if (!db.prepare('SELECT 1 FROM users WHERE id = ? AND manager_id = ?').get(uid, actor.id)) fail(403, 'You can only assign your own team');
+      }
+    }
+  },
+  /** Creates or updates one enrolment (no transaction of its own). Returns true when the enrolment is new.
+   *  keepDueWhenNull: a null `due` leaves an existing due date alone instead of clearing it (used by paths, A6). */
+  upsertEnrollment(userId, courseId, actorId, due, { keepDueWhenNull = false } = {}) {
+    const isNew = !getEnrollment(userId, courseId);
+    db.prepare(`INSERT INTO enrollments (user_id, course_id, assigned_by, due_date) VALUES (?,?,?,?)
+      ON CONFLICT(user_id, course_id) DO UPDATE SET due_date = CASE WHEN ? THEN COALESCE(excluded.due_date, enrollments.due_date) ELSE excluded.due_date END`)
+      .run(userId, courseId, actorId, due, keepDueWhenNull ? 1 : 0);
+    return isNew;
+  },
+};
+
 route('POST', '/api/enrollments', roles('admin', 'instructor', 'manager'), async (req, res) => {
   const { user_ids, course_id, due_date } = await readJson(req);
   // Validate before any lookup or write, so bad input changes nothing (past dates are allowed).
-  const due = due_date === undefined || due_date === null || due_date === '' ? null : due_date;
-  if (due !== null && !isIsoDate(due)) fail(400, 'Due date must be a valid date (YYYY-MM-DD)');
-  if (!Array.isArray(user_ids) || !user_ids.length || !user_ids.every(id => Number.isSafeInteger(id) && id > 0)) {
-    fail(400, 'user_ids must be a non-empty array of user ids');
-  }
-  const unknown = user_ids.filter(uid => !db.prepare('SELECT 1 FROM users WHERE id = ?').get(uid));
-  if (unknown.length) fail(400, `Unknown user id: ${unknown.join(', ')}`);
-  getCourse(course_id);
-  if (req.user.role === 'manager') {
-    for (const uid of user_ids) {
-      if (!db.prepare('SELECT 1 FROM users WHERE id = ? AND manager_id = ?').get(uid, req.user.id)) fail(403, 'You can only assign your own team');
-    }
-  }
-  tx(() => {
-    const st = db.prepare(`INSERT INTO enrollments (user_id, course_id, assigned_by, due_date) VALUES (?,?,?,?)
-      ON CONFLICT(user_id, course_id) DO UPDATE SET due_date = excluded.due_date`);
-    for (const uid of user_ids) st.run(uid, course_id, req.user.id, due);
-  });
+  const due = assignment.parseDue(due_date);
+  assignment.checkAssignees(req.user, user_ids, () => getCourse(course_id));
+  tx(() => { for (const uid of user_ids) assignment.upsertEnrollment(uid, course_id, req.user.id, due); });
   user_ids.forEach(uid => recomputeProgress(uid, course_id));
   send(res, 200, { ok: true, assigned: user_ids.length });
 });
@@ -822,6 +871,8 @@ function serveStatic(req, res, pathname) {
   if (req.method === 'HEAD') return res.end();
   fs.createReadStream(file).pipe(res);
 }
+
+mountPaths({ route, auth, roles, fail, send, readJson, isStaff, assignment, recomputeProgress });
 
 // ======================================================================
 // Server

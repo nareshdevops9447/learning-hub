@@ -6,8 +6,8 @@ const fmtDate = (d) => d ? new Date(String(d).includes('T') ? d : String(d).repl
 const fmtTime = (s) => { s = Math.round(s || 0); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const today = () => new Date().toISOString().slice(0, 10);
 
-/** LMS-17: length-only client check for the user form (whitespace-only is LMS-19, stretch). Never trims what is sent. */
-const pwShort = (v) => v.length > 0 && v.length < 6;
+/** LMS-17 + LMS-19: same rule as the server's passwordOk (6+ characters, not only whitespace). The value is never trimmed when sent. */
+const pwProblem = (v) => v.length < 6 || !v.trim();
 const ROLE_LABELS = [['learner', 'Learner'], ['manager', 'Manager'], ['instructor', 'Instructor'], ['admin', 'Admin']];
 
 /** Same rule as the server (LMS-10): trimmed, at most 254 chars, one @, a dot in the domain, no spaces. */
@@ -290,7 +290,7 @@ function renderLogin(mode = 'login') {
     <form id="authForm"${reg ? ' novalidate' : ''}>
       ${reg ? '<div class="field"><label for="authName">Full name</label><input id="authName" name="name" required autocomplete="name"></div>' : ''}
       <div class="field"><label for="authEmail">Email</label><input id="authEmail" name="email" type="email" required autocomplete="username" autocapitalize="none" spellcheck="false" ${reg ? '' : 'autofocus'}>${reg ? '<div class="field-error" id="authEmailErr"></div>' : ''}</div>
-      <div class="field"><label for="authPw">Password</label><input id="authPw" name="password" type="password" required autocomplete="${reg ? 'new-password' : 'current-password'}"></div>
+      <div class="field"><label for="authPw">Password</label><input id="authPw" name="password" type="password" required autocomplete="${reg ? 'new-password' : 'current-password'}">${reg ? '<div class="field-error" id="authPwErr"></div>' : ''}</div>
       <button class="btn primary" id="authBtn" style="width:100%;justify-content:center">${reg ? 'Create account' : 'Sign in'}</button>
     </form>
     ${reg ? '' : '<p class="small muted" id="forgotHint">Forgot your password? Ask your administrator for a reset link.</p>'}
@@ -304,6 +304,8 @@ function renderLogin(mode = 'login') {
   const emailIn = $('#authEmail');
   const emailErr = (msg) => { $('#err').innerHTML = ''; setFieldError(emailIn, 'authEmailErr', msg); emailIn.focus(); };
   if (reg) emailIn.addEventListener('input', () => setFieldError(emailIn, 'authEmailErr', ''));
+  const pwIn = $('#authPw');
+  if (reg) pwIn.addEventListener('input', () => setFieldError(pwIn, 'authPwErr', ''));
   $('#authForm').onsubmit = async (e) => {
     e.preventDefault();
     const body = Object.fromEntries(new FormData(e.target));
@@ -313,6 +315,10 @@ function renderLogin(mode = 'login') {
       const v = String(body.email || '').trim();
       if (v && !validEmail(v)) return emailErr('Enter a valid email address');
       setFieldError(emailIn, 'authEmailErr', '');
+      // LMS-19 AC3: whitespace-only is refused inline with no API call. Empty and short (non-blank) passwords still go to the
+      // server's form-level message, as the baseline e2e (validation.e2e.cjs, LMS-10 AC6) requires; see the T5b report.
+      if (body.password && !body.password.trim()) { $('#err').innerHTML = ''; setFieldError(pwIn, 'authPwErr', 'Use at least 6 characters.'); return pwIn.focus(); }
+      setFieldError(pwIn, 'authPwErr', '');
     }
     btn.disabled = true; btn.textContent = reg ? 'Creating account…' : 'Signing in…';
     $('#err').innerHTML = '';
@@ -591,19 +597,28 @@ on('/lesson/:id', async (view, id) => {
 on('/quiz/:id', async (view, id) => {
   const q = await api(`/api/quizzes/${id}`);
   const left = q.max_attempts ? q.max_attempts - q.attempts_used : '∞';
+  // LMS-6: each attempt may draw k of the n pool questions; an open (unsubmitted) attempt is resumed, never discarded.
+  const n = q.question_count, k = q.questions_per_attempt ?? n, drawn = k > 0 && k < n;
+  const open = q.open_attempt;
+  const canStart = !q.passed && (left === '∞' || left > 0) && n;
+  const timeLeft = open?.deadline ? Math.max(0, (Date.parse(open.deadline) - Date.now()) / 1000) : null;
   view.innerHTML = `
     <p class="small"><a href="#/course/${q.course.id}">← ${esc(q.course.title)}</a></p>
     <h1>${esc(q.title)}</h1>
     ${q.description ? `<p class="muted">${esc(q.description)}</p>` : ''}
     <div class="stats" style="margin:1rem 0">
-      <div class="card stat"><div class="value">${q.question_count}</div><div class="label">Questions</div></div>
+      <div class="card stat"><div class="value">${drawn ? k : n}</div><div class="label">${drawn ? 'Questions per attempt' : 'Questions'}</div></div>
       <div class="card stat"><div class="value">${q.pass_mark}%</div><div class="label">Pass mark</div></div>
       <div class="card stat"><div class="value">${q.time_limit_min ? q.time_limit_min + 'm' : '—'}</div><div class="label">Time limit</div></div>
       <div class="card stat"><div class="value">${left}</div><div class="label">Attempts left</div></div>
       <div class="card stat"><div class="value">${q.best_score ?? '—'}${q.best_score != null ? '%' : ''}</div><div class="label">Best score</div></div>
     </div>
     ${q.passed ? '<div class="alert ok">✓ You passed this assessment.</div>' : ''}
-    ${!q.passed && (left === '∞' || left > 0) && q.question_count ? '<button class="btn primary" id="startBtn">Start assessment</button>' : ''}
+    ${!n ? '<p class="muted">This assessment has no questions yet.</p>' : ''}
+    ${drawn && (canStart || open) ? `<p class="muted">You'll answer ${k} questions picked at random from ${n}. Each attempt picks a new set.</p>` : ''}
+    ${open && n ? `<p class="small muted" id="resumeInfo">You started this attempt on ${esc(fmtDateTime(open.started_at))}. Resume to carry on with the same questions.${timeLeft != null ? ` Time left: ${fmtTime(timeLeft)}.` : ''}</p>
+      <button class="btn primary" id="startBtn">Resume assessment</button>`
+      : canStart ? '<button class="btn primary" id="startBtn">Start assessment</button>' : ''}
     ${!q.passed && left !== '∞' && left <= 0 ? '<div class="alert bad">No attempts left. Contact your instructor to reset attempts.</div>' : ''}
     ${q.attempts.length ? `<h2>Your attempts</h2><div class="card table-wrap"><table><thead><tr><th>#</th><th>Date</th><th>Score</th><th>Result</th></tr></thead>
       <tbody>${q.attempts.filter(a => a.submitted_at).map((a, i, arr) => `<tr><td>${arr.length - i}</td><td>${fmtDate(a.submitted_at)}</td><td>${a.score}%</td>
@@ -614,15 +629,22 @@ on('/quiz/:id', async (view, id) => {
 
 async function takeQuiz(view, quiz) {
   const a = await api(`/api/quizzes/${quiz.id}/start`, { method: 'POST' });
+  // LMS-6: numbering uses the drawn set (question_count = questions returned), never the pool position.
+  const k = a.question_count ?? a.questions.length;
   view.innerHTML = `
-    <div class="row"><h1 style="flex:1">${esc(quiz.title)}</h1>${a.deadline ? '<span class="badge warn timer" id="timer"></span>' : ''}</div>
+    <div class="row"><h1 style="flex:1" tabindex="-1">${esc(quiz.title)}</h1>${a.deadline ? '<span class="badge warn timer" id="timer"></span>' : ''}</div>
     <form id="quizForm">
-      ${a.questions.map((qq, i) => `<div class="card question">
-        <h3>${i + 1}. ${esc(qq.text)} <span class="muted small">(${qq.points} pt${qq.points > 1 ? 's' : ''}${qq.type === 'multiple' ? ', select all that apply' : ''})</span></h3>
+      <p class="muted small" id="quizProgress">0 of ${k} answered</p>
+      ${a.questions.map((qq, i) => `<div class="card question"><fieldset class="qset">
+        <legend class="sr-only">Question ${i + 1} of ${k}</legend>
+        <h3><span class="muted small">Question ${i + 1} of ${k}</span><br>${esc(qq.text)} <span class="muted small">(${qq.points} pt${qq.points > 1 ? 's' : ''}${qq.type === 'multiple' ? ', select all that apply' : ''})</span></h3>
         ${qq.options.map((o, oi) => `<label class="option"><input type="${qq.type === 'multiple' ? 'checkbox' : 'radio'}" name="q${qq.id}" value="${oi}"> ${esc(o)}</label>`).join('')}
-      </div>`).join('')}
+      </fieldset></div>`).join('')}
       <button class="btn primary">Submit answers</button>
     </form>`;
+  $('h1', view).focus();
+  const answeredCount = () => a.questions.filter(qq => $$(`[name=q${qq.id}]:checked`).length).length;
+  $('#quizForm').addEventListener('change', () => { $('#quizProgress').textContent = `${answeredCount()} of ${k} answered`; });
   let submitted = false;
   const submit = async () => {
     if (submitted) return; submitted = true;
@@ -633,8 +655,8 @@ async function takeQuiz(view, quiz) {
   };
   $('#quizForm').onsubmit = (e) => {
     e.preventDefault();
-    const unanswered = a.questions.filter(qq => !$$(`[name=q${qq.id}]:checked`).length).length;
-    if (unanswered && !confirm(`${unanswered} question(s) unanswered. Submit anyway?`)) return;
+    const unanswered = k - answeredCount();
+    if (unanswered && !confirm(`${unanswered} of ${k} questions are unanswered. Submit anyway?`)) return;
     submit().catch(err => { submitted = false; toast(err.message); });
   };
   if (a.deadline) {
@@ -657,8 +679,8 @@ function showResult(view, quiz, r) {
       ${!r.passed && r.attempts_left != null ? `<br>${r.attempts_left} attempt(s) left.` : ''}
     </div>
     ${r.course_progress ? `<div class="card" style="margin-bottom:1rem"><strong>Course progress: ${r.course_progress.progress}%</strong><div style="margin-top:.4rem">${progressBar(r.course_progress.progress)}</div></div>` : ''}
-    <h2>Review</h2>
-    ${r.review.map((q, i) => `<div class="card question"><h3>${q.ok ? '✅' : '❌'} ${i + 1}. ${esc(q.text)}</h3>
+    <h2>Review: the ${r.review.length} ${r.review.length === 1 ? 'question' : 'questions'} in this attempt</h2>
+    ${r.review.map((q, i) => `<div class="card question"><h3><span aria-hidden="true">${q.ok ? '✅' : '❌'}</span><span class="sr-only">${q.ok ? 'Correct.' : 'Incorrect.'}</span> ${i + 1}. ${esc(q.text)}</h3>
       ${q.options.map((o, oi) => {
         const isC = q.correct.includes(oi), isG = q.given.includes(oi);
         return `<div class="option ${r.passed && isC ? 'correct' : ''} ${isG && !isC ? 'wrong' : ''} ${isG && isC ? 'correct' : ''}">${isG ? '●' : '○'} ${esc(o)}</div>`;
@@ -919,8 +941,8 @@ on('/people', async (view) => {
         if (v && !validEmail(v)) return emailErr('Enter a valid email address');
         setFieldError(emailIn, 'ufEmailErr', '');
       }
-      // LMS-17: length-only client check after email (LMS-25 order). Empty Add password goes to the server's "required" message.
-      if (pwShort(String(b.password || ''))) return pwErr('Use at least 6 characters.');
+      // LMS-17/19: client check after email (LMS-25 order). Empty Add password goes to the server's "required" message.
+      if (b.password && pwProblem(String(b.password))) return pwErr('Use at least 6 characters.');
       setFieldError(pwIn, 'ufPwErr', ''); setFieldError(roleIn, 'ufRoleErr', '');
       const pwChanged = !!(u.id && b.password);
       // UX m4: busy state so a double click cannot send a second POST (which would get a false 409).
@@ -1088,17 +1110,23 @@ async function uploadFile(file, onProgress) {
 
 on('/admin/course/:id', async (view, id) => {
   const c = await api(`/api/courses/${id}`);
+  // LMS-22: video lessons with no staff-set length can't be completed (LMS-16 fails closed); show them to staff.
+  const noLength = (l) => l.type === 'video' && !(Number(l.duration_sec) > 0);
+  const noLen = c.modules.flatMap(m => m.lessons).filter(noLength).length;
   view.innerHTML = `<p class="small"><a href="#/admin/courses">← Course builder</a> · <a href="#/course/${c.id}">Preview as learner</a> · <a href="#/reports/${c.id}">Progress report</a></p>
     <h1>${esc(c.title)}</h1>
     <details class="card" style="margin:1rem 0"><summary><strong>Course settings</strong></summary><div style="margin-top:1rem">${courseForm(c)}</div>
       <button class="btn danger" id="delCourse" style="margin-top:.8rem">Delete course</button></details>
     <div class="row"><h2 style="flex:1">Curriculum</h2><button class="btn primary" id="addModule">+ Add module</button></div>
+    ${noLen ? `<div class="alert warn" id="noLengthSummary"><strong>${noLen === 1 ? '1 video lesson has no length.' : `${noLen} video lessons have no length.`}</strong> Learners can't complete ${noLen === 1 ? 'it' : 'them'} until you set one.</div>` : ''}
     <div id="mods">${c.modules.map((m, i) => `
       <div class="module"><div class="module-head"><span>Module ${i + 1}:</span><input value="${esc(m.title)}" data-mtitle="${m.id}" style="flex:1;font-weight:600">
         <button class="btn sm danger" data-delm="${m.id}">Delete</button></div>
-        ${m.lessons.map(l => `<div class="item">${itemIcon({ ...l, completed: false, locked: false })}<div style="flex:1"><div>${esc(l.title)}</div><div class="small muted">${itemMeta({ ...l, watched_duration: 0 })}</div></div>
-          <button class="btn sm" data-editl="${l.id}" data-m="${m.id}">Edit</button><button class="btn sm danger" data-dell="${l.id}">✕</button></div>`).join('')}
-        ${m.quizzes.map(q => `<div class="item"><span class="icon">?</span><div style="flex:1"><div>${esc(q.title)}</div><div class="small muted">${q.question_count} questions · pass ${q.pass_mark}% · ${q.max_attempts || '∞'} attempts</div></div>
+        ${m.lessons.map(l => `<div class="item">${itemIcon({ ...l, completed: false, locked: false })}<div class="item-text"><div>${esc(l.title)}</div><div class="small muted">${itemMeta({ ...l, watched_duration: 0 })}${noLength(l) ? ' <span class="badge warn">No length set</span>' : ''}</div></div>
+          ${noLength(l)
+            ? `<button class="btn sm" data-editl="${l.id}" data-m="${m.id}" data-setlen aria-label="Set length for ${esc(l.title)}">Set length</button>`
+            : `<button class="btn sm" data-editl="${l.id}" data-m="${m.id}" aria-label="Edit ${esc(l.title)}">Edit</button>`}<button class="btn sm danger" data-dell="${l.id}">✕</button></div>`).join('')}
+        ${m.quizzes.map(q => `<div class="item"><span class="icon">?</span><div style="flex:1"><div>${esc(q.title)}</div><div class="small muted">${q.question_count} questions${q.draw_count > 0 && q.question_count ? ` · ${Math.min(q.draw_count, q.question_count)} per attempt` : ''} · pass ${q.pass_mark}% · ${q.max_attempts || '∞'} attempts</div></div>
           <a class="btn sm" href="#/admin/quiz/${q.id}">Questions</a><button class="btn sm danger" data-delq="${q.id}">✕</button></div>`).join('')}
         <div class="item"><button class="btn sm" data-addl="${m.id}">+ Lesson</button><button class="btn sm" data-addq="${m.id}">+ Assessment</button></div>
         <div data-lform="${m.id}"></div>
@@ -1116,7 +1144,7 @@ on('/admin/course/:id', async (view, id) => {
     go(`/admin/quiz/${q.id}`);
   });
   const allLessons = c.modules.flatMap(m => m.lessons);
-  const lessonForm = (moduleId, l = { type: 'video' }) => {
+  const lessonForm = (moduleId, l = { type: 'video' }, opener = null) => {
     const box = $(`[data-lform="${moduleId}"]`);
     box.innerHTML = `<form class="stack" style="padding:1rem;border-top:1px solid var(--border)" id="lf">
       <div class="form-grid">
@@ -1192,7 +1220,7 @@ on('/admin/course/:id', async (view, id) => {
         if (inp.dataset.up === 'video_url') prefill(r.url);
       } catch (e) { st.textContent = e.message; }
     });
-    $('#lcancel', f).onclick = () => { probeSeq++; box.innerHTML = ''; };
+    $('#lcancel', f).onclick = () => { probeSeq++; box.innerHTML = ''; opener?.focus(); };   // LMS-22: focus back to the row button
     const durErr = (msg) => { setFieldError(dur, 'lfDurErr', msg); dur.focus(); };
     f.onsubmit = async (e) => {
       e.preventDefault();
@@ -1220,7 +1248,10 @@ on('/admin/course/:id', async (view, id) => {
     };
   };
   $$('[data-addl]').forEach(b => b.onclick = () => lessonForm(b.dataset.addl));
-  $$('[data-editl]').forEach(b => b.onclick = () => lessonForm(b.dataset.m, allLessons.find(l => l.id === Number(b.dataset.editl))));
+  $$('[data-editl]').forEach(b => b.onclick = () => {
+    lessonForm(b.dataset.m, allLessons.find(l => l.id === Number(b.dataset.editl)), b);
+    if ('setlen' in b.dataset) $('#lfDuration').focus();   // LMS-22: straight to Duration; the probe has already started
+  });
 });
 
 /** LMS-16: parse "270", "4:30" or "1:04:30" into whole seconds. Returns null when the text is not a valid length. */
@@ -1252,14 +1283,18 @@ on('/admin/quiz/:id', async (view, id) => {
   view.innerHTML = `<p class="small"><a href="#/admin/course/${q.course.id}">← ${esc(q.course.title)}</a></p>
     <h1>Assessment: ${esc(q.title)}</h1>
     <form class="card" id="qs"><div class="form-grid">
-      <div class="field"><label>Title</label><input name="title" value="${esc(q.title)}"></div>
-      <div class="field"><label>Pass mark (%)</label><input name="pass_mark" type="number" min="0" max="100" value="${q.pass_mark}"></div>
-      <div class="field"><label>Max attempts (0 = unlimited)</label><input name="max_attempts" type="number" min="0" value="${q.max_attempts}"></div>
-      <div class="field"><label>Time limit (minutes, 0 = none)</label><input name="time_limit_min" type="number" min="0" value="${q.time_limit_min}"></div>
-    </div><div class="field"><label>Description</label><input name="description" value="${esc(q.description || '')}"></div>
+      <div class="field"><label for="qsTitle">Title</label><input id="qsTitle" name="title" value="${esc(q.title)}"></div>
+      <div class="field"><label for="qsPass">Pass mark (%)</label><input id="qsPass" name="pass_mark" type="number" min="0" max="100" value="${q.pass_mark}"></div>
+      <div class="field"><label for="qsAttempts">Max attempts (0 = unlimited)</label><input id="qsAttempts" name="max_attempts" type="number" min="0" value="${q.max_attempts}"></div>
+      <div class="field"><label for="qsTime">Time limit (minutes, 0 = none)</label><input id="qsTime" name="time_limit_min" type="number" min="0" value="${q.time_limit_min}"></div>
+      <div class="field"><label for="qsDraw">Questions per attempt</label>
+        <input id="qsDraw" name="draw_count" type="number" inputmode="numeric" step="any" value="${Number(q.draw_count) || 0}" aria-describedby="qsDrawHint" style="max-width:8rem">
+        <div class="field-error" id="qsDrawErr"></div>
+        <div class="field-hint" id="qsDrawHint"></div></div>
+    </div><div class="field"><label for="qsDesc">Description</label><input id="qsDesc" name="description" value="${esc(q.description || '')}"></div>
     <label class="check" style="margin-bottom:.8rem"><input type="checkbox" name="shuffle" ${q.shuffle ? 'checked' : ''}> Shuffle question order</label>
-    <button class="btn primary">Save settings</button></form>
-    <h2>Questions (${q.questions.length})</h2>
+    <button class="btn primary" id="qsSave">Save settings</button></form>
+    <h2 id="qsPoolHead">${Number(q.draw_count) > 0 ? 'Questions in the pool' : 'Questions'} (${q.questions.length})</h2>
     ${q.questions.map((qq, i) => `<div class="card question"><div class="row"><h3 style="flex:1">${i + 1}. ${esc(qq.text)}</h3><span class="badge">${qq.type}</span><span class="badge">${qq.points} pt</span>
       <button class="btn sm danger" data-delqq="${qq.id}">Delete</button></div>
       ${qq.options.map((o, oi) => `<div class="option ${qq.correct.includes(oi) ? 'correct' : ''}">${qq.correct.includes(oi) ? '✓' : '○'} ${esc(o)}</div>`).join('')}
@@ -1272,10 +1307,46 @@ on('/admin/quiz/:id', async (view, id) => {
       <div id="opts"></div>
       <div class="field"><label>Explanation (shown after passing)</label><input name="explanation"></div>
       <button class="btn primary">Add question</button></form>`;
+  // LMS-6: Questions per attempt (0 = all), live pool-size hint, inline errors (UX spec docs/design/LMS-6-question-bank.md §2).
+  const pool = q.questions.length, drawIn = $('#qsDraw'), drawHint = $('#qsDrawHint'), qsSave = $('#qsSave');
+  const AC8 = `Each attempt draws this many questions at random. Leave 0 to ask all ${pool}.`;
+  const drawHintText = () => {
+    const raw = drawIn.value.trim(), k = raw === '' ? 0 : Number(raw);
+    if (!pool) return { lead: 'Add questions first.', rest: 'Each attempt draws this many questions at random.' };
+    if (!Number.isInteger(k) || k < 0) return { lead: '', rest: AC8 };
+    if (k === 0) return { lead: `All ${pool} questions, every attempt.`, rest: AC8 };
+    if (k > pool) return { lead: `Set to ${k}, but the pool has only ${pool}. Each attempt asks all ${pool}.`, rest: '' };
+    if (k === pool) return { lead: `All ${pool} questions, in a new order each attempt if Shuffle is on.`, rest: `Leave 0 to ask all ${pool}.` };
+    return { lead: `${k} of ${pool} questions per attempt, drawn at random.`, rest: `${AC8}${k < 3 ? ' With so few questions, scores vary a lot between attempts.' : ''}` };
+  };
+  const showDrawHint = () => {
+    const { lead, rest } = drawHintText();
+    drawHint.innerHTML = `${lead ? `<strong>${esc(lead)}</strong> ` : ''}${esc(rest)}`;
+  };
+  const drawErr = (msg) => { setFieldError(drawIn, 'qsDrawErr', msg); drawIn.focus(); };
+  drawIn.addEventListener('input', () => { setFieldError(drawIn, 'qsDrawErr', ''); showDrawHint(); });
+  showDrawHint();
   $('#qs').onsubmit = async (e) => {
     e.preventDefault(); const f = e.target; const b = Object.fromEntries(new FormData(f));
     ['pass_mark', 'max_attempts', 'time_limit_min'].forEach(k => b[k] = Number(b[k])); b.shuffle = f.shuffle.checked ? 1 : 0;
-    await api(`/api/quizzes/${id}`, { method: 'PUT', body: b }); toast('Saved');
+    const raw = drawIn.value.trim(), k = raw === '' ? 0 : Number(raw);
+    // A bad entry in a number input reads as '' with badInput set, so treat that as "not a whole number" too.
+    if (drawIn.validity.badInput || !Number.isInteger(k) || k < 0) return drawErr('Enter a whole number, or 0 for all questions.');
+    // Pool shrank below the saved value (AC2): leave draw_count unchanged so other settings can still be saved.
+    if (k > pool && k === Number(q.draw_count)) delete b.draw_count;
+    else if (k > pool) return drawErr(`This quiz has only ${pool} questions. Enter ${pool} or fewer, or 0 for all.`);
+    else b.draw_count = k;
+    setFieldError(drawIn, 'qsDrawErr', '');
+    if (qsSave.disabled) return;
+    qsSave.disabled = true; qsSave.textContent = 'Saving…';
+    try { await api(`/api/quizzes/${id}`, { method: 'PUT', body: b }); }
+    catch (err) {
+      if (err.status === 400 && /^Questions per attempt/.test(err.message)) return drawErr(err.message);
+      return toast(err.message);
+    } finally { qsSave.disabled = false; qsSave.textContent = 'Save settings'; }
+    q.draw_count = k;
+    $('#qsPoolHead').textContent = `${k > 0 ? 'Questions in the pool' : 'Questions'} (${pool})`;
+    toast('Saved');
   };
   $$('[data-delqq]').forEach(b => b.onclick = async () => { await api(`/api/questions/${b.dataset.delqq}`, { method: 'DELETE' }); router(); });
   const nq = $('#nq');
@@ -1365,7 +1436,7 @@ on('/reset/:token', async (view, token) => {
     f.onsubmit = async (e) => {
       e.preventDefault();
       $('#resetErr', view).innerHTML = '';
-      const short = pw.value.length < 6, mismatch = pw2.value !== pw.value;
+      const short = pwProblem(pw.value), mismatch = pw2.value !== pw.value;
       setErr(pw, 'pwErr', short ? 'Use at least 6 characters.' : '');
       setErr(pw2, 'pw2Err', mismatch ? "Passwords don't match." : '');
       if (short) return pw.focus();

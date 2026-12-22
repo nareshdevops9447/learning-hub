@@ -133,8 +133,9 @@ describe('LMS-2 journeys', () => {
     await openCourse(page, COURSE);
     await page.locator('a.item', { hasText: VIDEO_LESSON }).click();
     await page.locator('#vid').waitFor();
-    // fixture is served via page.route for the external seed-video host
+    // LMS-42: the seed clip is self-hosted (/demo/active-listening.mp4, 16 s; duration_sec 15); no external host is contacted
     await page.waitForFunction(() => { const v = document.querySelector('#vid'); return v && v.readyState >= 1 && v.duration > 15; });
+    assert.match(await page.locator('#vid').getAttribute('src'), /^\/demo\/[a-z-]+\.mp4$/, 'seed video is served locally');
     assert.notEqual(await page.evaluate(() => document.createElement('video').canPlayType('video/mp4')), '');
     const lessonDone = async () => (await courseItems(page, cid)).items.find(i => i.title === VIDEO_LESSON).completed;
 

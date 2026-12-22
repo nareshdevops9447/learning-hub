@@ -16,16 +16,18 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
-const { USERS, FIXTURE_VIDEO, startServer, launchBrowser, newPage, loginAs, apiFromPage, waitUntil, closePage } = require('./helpers.cjs');
+const { USERS, FIXTURE_VIDEO, startServer, launchBrowser, newPage, stubVideo, loginAs, apiFromPage, waitUntil, closePage } = require('./helpers.cjs');
 
 const SHOTS = process.env.E2E_SHOTS || path.join(os.tmpdir(), 'lms-e2e-shots');
 fs.mkdirSync(SHOTS, { recursive: true });
 
 const DESKTOP = { viewport: { width: 1280, height: 800 }, locale: 'en-US' };
 const MOBILE = { viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true, locale: 'en-US' };
-const FIXTURE_URL = 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/T20Fixture.mp4'; // served from the 16 s fixture
+// LMS-42: a fake, non-Google host, explicitly stubbed in recPage() from the 16 s fixture. Any other external host fails the test.
+const VIDEO_ORIGIN = 'https://media.example.test';
+const FIXTURE_URL = `${VIDEO_ORIGIN}/clip.mp4`;
 const FIXTURE_SECS = 16;
-const DEAD_URL = 'https://unreachable.example.test/missing.mp4';                                      // aborted by the harness
+const DEAD_URL = 'https://unreachable.example.test/missing.mp4';                 // explicitly stubbed as unreachable in recPage()
 const SERVER_MSG = 'Video lessons need a duration (duration_sec > 0)';
 const NOTICE = "This video can't be marked complete until your instructor sets its length.";
 const XSS = '<img src=x onerror="window.__xss=1">';
@@ -61,6 +63,8 @@ const lessonsOf = async (moduleId, courseId) => (await admin(`/api/courses/${cou
 /** Page with every toast recorded in window.__toasts (they are removed from the DOM after 3.2 s). */
 async function recPage(opts = DESKTOP) {
   const page = await newPage(browser, srv.base, opts);
+  await stubVideo(page, `${VIDEO_ORIGIN}/**`);                                   // the fake video host
+  await page.route('https://unreachable.example.test/**', route => route.abort()); // a host that is down (probe-failure tests)
   await page.addInitScript(() => {
     window.__toasts = [];
     new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => { if (n.classList?.contains('toast')) window.__toasts.push(n.textContent); })))
@@ -265,9 +269,9 @@ describe('LMS-16 AC8: lesson editor Duration field', () => {
   test('BUG-4: a value typed while a slow probe is running is kept when the probe finishes, and is what is saved', async () => {
     const ctx = await makeCourse('LMS-16 AC8 slow probe');
     const f = await openEditor(DESKTOP, ctx);
-    const SLOW = FIXTURE_URL.replace('T20Fixture', 'T20Slow');
+    const SLOW = `${VIDEO_ORIGIN}/slow-clip.mp4`;
     const video = fs.readFileSync(FIXTURE_VIDEO);
-    await f.page.route(SLOW, async route => {   // page route wins over the harness context route
+    await f.page.route(SLOW, async route => {   // registered last, so it wins over the recPage() stub
       await new Promise(r => setTimeout(r, 2000));
       await route.fulfill({ status: 200, body: video, headers: { 'Content-Type': 'video/mp4', 'Access-Control-Allow-Origin': '*' } }).catch(() => {});
     });

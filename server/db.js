@@ -186,6 +186,45 @@ db.exec(`UPDATE users SET email = trim(email, ${WS})
 const untrimmed = db.prepare(`SELECT COUNT(*) AS n FROM users WHERE email <> trim(email, ${WS})`).get().n;
 if (untrimmed) console.warn(`LMS-10: ${untrimmed} user email(s) with surrounding whitespace left untrimmed because the trimmed address is already in use`);
 
+// LMS-5 / ADR-0007 section 1: learning paths. Progress is computed on read from enrollments, never stored.
+db.exec(`
+CREATE TABLE IF NOT EXISTS paths (
+  id INTEGER PRIMARY KEY,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS path_courses (
+  path_id INTEGER NOT NULL REFERENCES paths(id) ON DELETE CASCADE,
+  course_id INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  PRIMARY KEY (path_id, course_id)
+);
+CREATE INDEX IF NOT EXISTS idx_path_courses_course ON path_courses(course_id);
+CREATE TABLE IF NOT EXISTS path_assignments (
+  id INTEGER PRIMARY KEY,
+  path_id INTEGER NOT NULL REFERENCES paths(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  assigned_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  due_date TEXT,
+  assigned_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (path_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_path_assignments_user ON path_assignments(user_id);
+CREATE TABLE IF NOT EXISTS path_certificates (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  path_id INTEGER REFERENCES paths(id) ON DELETE SET NULL,
+  path_title TEXT NOT NULL,
+  courses TEXT NOT NULL,
+  code TEXT NOT NULL UNIQUE,
+  issued_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (user_id, path_id)
+);
+`);
+
 // ---------- password helpers ----------
 export function hashPassword(pw) {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -201,7 +240,9 @@ export function verifyPassword(pw, stored) {
 }
 
 // ---------- transactions ----------
+// Re-entrant (ADR-0007 section 2): inside an open transaction fn simply joins it, and a throw rolls back the outermost one.
 export function tx(fn) {
+  if (db.isTransaction) return fn();
   db.exec('BEGIN');
   try { const r = fn(); db.exec('COMMIT'); return r; }
   catch (e) { db.exec('ROLLBACK'); throw e; }
@@ -233,7 +274,7 @@ function seed() {
     const addLesson = db.prepare(`INSERT INTO lessons (module_id,title,type,video_url,content,duration_sec,position) VALUES (?,?,?,?,?,?,?)`);
     const addQuiz = db.prepare(`INSERT INTO quizzes (module_id,title,description,pass_mark,max_attempts,time_limit_min) VALUES (?,?,?,?,?,?)`);
     const addQ = db.prepare(`INSERT INTO questions (quiz_id,text,type,options,correct,explanation,points,position) VALUES (?,?,?,?,?,?,?,?)`);
-    const V = 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/';
+    const V = '/demo/'; // self-hosted clips in public/demo (LMS-42): the demo seed contacts no external host
 
     // Course 1
     const c1 = addCourse.run('Workplace Safety Essentials',
@@ -242,8 +283,8 @@ function seed() {
     const m11 = addModule.run(c1, 'Hazard Awareness', 1).lastInsertRowid;
     addLesson.run(m11, 'Welcome & course overview', 'text', null,
       '# Welcome\nThis course takes about 30 minutes.\n\n- Watch every video to at least **90%**\n- Pass each module quiz (70%)\n- Earn your certificate on completion', 0, 1);
-    addLesson.run(m11, 'Identifying hazards', 'video', V + 'ForBiggerBlazes.mp4', 'Key points: spot, assess, control.', 15, 2);
-    addLesson.run(m11, 'Personal protective equipment', 'video', V + 'ForBiggerEscapes.mp4', 'PPE must fit and be inspected before use.', 15, 3);
+    addLesson.run(m11, 'Identifying hazards', 'video', V + 'hazards.mp4', 'Key points: spot, assess, control.', 15, 2);
+    addLesson.run(m11, 'Personal protective equipment', 'video', V + 'ppe.mp4', 'PPE must fit and be inspected before use.', 15, 3);
     const q1 = addQuiz.run(m11, 'Hazard Awareness Check', 'Five quick questions on module 1.', 70, 3, 10).lastInsertRowid;
     [['What is the first step in managing a hazard?', 'single', ['Ignore it', 'Identify it', 'Report it next week', 'Insure it'], [1], 'You cannot control what you have not identified.'],
      ['PPE should be inspected before every use.', 'truefalse', ['True', 'False'], [0], ''],
@@ -252,7 +293,7 @@ function seed() {
      ['A wet floor with no sign is a…', 'single', ['Hazard', 'Feature', 'Policy', 'Risk assessment'], [0], '']]
       .forEach((q, i) => addQ.run(q1, q[0], q[1], JSON.stringify(q[2]), JSON.stringify(q[3]), q[4], 1, i));
     const m12 = addModule.run(c1, 'Emergencies & Reporting', 2).lastInsertRowid;
-    addLesson.run(m12, 'Fire evacuation procedure', 'video', V + 'ForBiggerFun.mp4', 'Know your two nearest exits.', 60, 1);
+    addLesson.run(m12, 'Fire evacuation procedure', 'video', V + 'fire-evacuation.mp4', 'Know your two nearest exits.', 60, 1);
     addLesson.run(m12, 'Reporting an incident', 'text', null,
       '## How to report\n1. Make the area safe\n2. Get first aid if needed\n3. Log the incident in the portal within 24h', 0, 2);
     const q2 = addQuiz.run(m12, 'Final Assessment', 'Covers the whole course.', 80, 2, 15).lastInsertRowid;
@@ -266,7 +307,7 @@ function seed() {
       'Practical techniques for clear writing, active listening and running productive meetings.',
       'Soft skills', 'Intermediate', 0, 1, instr, '').lastInsertRowid;
     const m21 = addModule.run(c2, 'Listening & Speaking', 1).lastInsertRowid;
-    addLesson.run(m21, 'Active listening', 'video', V + 'ForBiggerJoyrides.mp4', 'Paraphrase, ask open questions, avoid interrupting.', 15, 1);
+    addLesson.run(m21, 'Active listening', 'video', V + 'active-listening.mp4', 'Paraphrase, ask open questions, avoid interrupting.', 15, 1);
     addLesson.run(m21, 'Giving feedback (SBI model)', 'text', null, '**S**ituation – **B**ehaviour – **I**mpact', 0, 2);
     const q3 = addQuiz.run(m21, 'Communication Quiz', '', 60, 0, 0).lastInsertRowid;
     [['SBI stands for…', 'single', ['Situation, Behaviour, Impact', 'Speak, Breathe, Inform', 'Simple, Brief, Instant'], [0], ''],

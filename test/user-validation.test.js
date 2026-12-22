@@ -143,3 +143,70 @@ describe('LMS-25', () => {
     }
   });
 });
+
+describe('LMS-19', () => {
+  const BLANK = [['six spaces', '      '], ['six tabs', '\t\t\t\t\t\t'], ['a mix', ' \t \n  '], ['six NBSP', '\u00a0'.repeat(6)]];
+  const REGISTER = 'Name, email and a password of 6+ characters are required';
+  const resetToken = async (u) => (await call(adminT, 'POST', `/api/users/${u.id}/reset-link`)).data.url.split('#/reset/')[1];
+
+  for (const [label, pw] of BLANK) {
+    test(`AC1: a whitespace-only password (${label}) is refused on all four routes and nothing is saved`, async () => {
+      const regEmail = freshEmail();
+      const reg = await call(null, 'POST', '/api/auth/register', { name: 'Blank', email: regEmail, password: pw });
+      assert.deepEqual([reg.status, reg.data.error], [400, REGISTER], 'register');
+      assert.equal(usersWith(regEmail), 0);
+
+      const newEmail = freshEmail();
+      const created = await create({ name: 'Blank', email: newEmail, password: pw });
+      assert.deepEqual([created.status, created.data.error], [400, PASSWORD], 'POST /api/users');
+      assert.equal(usersWith(newEmail), 0);
+
+      const u = await newUser();
+      const before = userRow(u.id);
+      const put = await call(adminT, 'PUT', `/api/users/${u.id}`, { name: 'Changed', password: pw });
+      assert.deepEqual([put.status, put.data.error], [400, PASSWORD], 'PUT /api/users/:id');
+      assert.deepEqual(userRow(u.id), before);
+
+      const token = await resetToken(u);
+      const reset = await call(null, 'POST', '/api/auth/reset', { token, password: pw });
+      assert.deepEqual([reset.status, reset.data.error], [400, PASSWORD], 'reset');
+      assert.deepEqual(userRow(u.id), before);
+      assert.equal((await call(null, 'POST', '/api/auth/reset/check', { token })).status, 200, 'the token stays usable');
+      assert.ok(await login(u.email, 'secret1'));
+    });
+  }
+
+  test('AC1 (accepted side effect): register and reset now refuse a non-string password instead of coercing it', async () => {
+    const regEmail = freshEmail();
+    const reg = await call(null, 'POST', '/api/auth/register', { name: 'Num', email: regEmail, password: 123456 });
+    assert.deepEqual([reg.status, reg.data.error], [400, REGISTER]);
+    assert.equal(usersWith(regEmail), 0);
+    const u = await newUser();
+    const token = await resetToken(u);
+    const reset = await call(null, 'POST', '/api/auth/reset', { token, password: 123456 });
+    assert.deepEqual([reset.status, reset.data.error], [400, PASSWORD]);
+    assert.equal((await call(null, 'POST', '/api/auth/reset/check', { token })).status, 200);
+  });
+
+  test('AC2: surrounding spaces are kept exactly as sent on all four routes (login needs the same spaces)', async () => {
+    const pw = ' abc def ';
+    const expectExact = async (email, password) => {
+      assert.ok(await login(email, password), `login with ${JSON.stringify(password)}`);
+      assert.equal((await call(null, 'POST', '/api/auth/login', { email, password: password.trim() })).status, 401, 'trimmed password refused');
+    };
+    const regEmail = freshEmail();
+    assert.equal((await call(null, 'POST', '/api/auth/register', { name: 'Spaces', email: regEmail, password: pw })).status, 201);
+    await expectExact(regEmail, pw);
+
+    const created = await newUser({ password: pw });
+    await expectExact(created.email, pw);
+
+    const edited = await newUser();
+    assert.equal((await call(adminT, 'PUT', `/api/users/${edited.id}`, { password: '  edited pw  ' })).status, 200);
+    await expectExact(edited.email, '  edited pw  ');
+
+    const reset = await newUser();
+    assert.equal((await call(null, 'POST', '/api/auth/reset', { token: await resetToken(reset), password: '\treset pw ' })).status, 200);
+    await expectExact(reset.email, '\treset pw ');
+  });
+});
