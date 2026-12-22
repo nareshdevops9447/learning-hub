@@ -74,6 +74,8 @@ async function main() {
       const sameOrigin = req.headers['sec-fetch-site'] === 'same-origin' || (req.headers.origin === `http://localhost:${mockPort}`);
       res.writeHead(ok && (!guarded || sameOrigin) ? 200 : (ok ? 403 : 401)); return res.end();
     }
+    if (u.pathname === '/login-secure') { res.writeHead(200, { 'Set-Cookie': `lms_secure=${TOKEN}; HttpOnly; Secure; Path=/; SameSite=Strict`, 'Content-Type': 'text/html' }); return res.end('ok'); }
+    if (u.pathname === '/whoami-secure') { const ok = (req.headers.cookie || '').includes('lms_secure=' + TOKEN); res.writeHead(ok ? 200 : 401); return res.end(); }
     if (u.pathname === '/page') return html(res, '<h1>lms-mock</h1>');
     if (u.pathname === '/lib.js') { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end('window.__thirdPartyRead = localStorage.getItem("lms_token_legacy")'); }
     res.writeHead(404); res.end();
@@ -204,6 +206,15 @@ async function main() {
     check('D4 SameSite=Strict stops a cross-site POST (cookie not sent)', !!crossSite && !crossSite.cookie.includes(TOKEN), `Sec-Fetch-Site=${crossSite && crossSite.site}`);
     const guarded = await run('localhost', true);
     check('D5 an Origin / Sec-Fetch-Site check rejects the same-site cross-origin POST that SameSite lets through (server logic: only same-origin passes)', !!guarded && guarded.site === 'same-site' && guarded.origin !== L, `Origin=${guarded && guarded.origin}`);
+  }
+
+  {
+    // E1 Secure cookie over plain http on loopback (the dev/e2e setup): does Chromium store and send it?
+    const { ctx, page } = await newPage();
+    await page.goto(`${L}/login-secure`);
+    const st = await page.evaluate(async () => (await fetch('/whoami-secure')).status);
+    check('E1 Chromium accepts a Secure cookie on http://localhost (dev and e2e keep working); production must be https', st === 200, `status ${st}`);
+    await ctx.close();
   }
 
   console.log(`\n${results.filter(Boolean).length}/${results.length} claims held`);

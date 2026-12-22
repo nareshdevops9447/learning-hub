@@ -1,6 +1,6 @@
 # Video embedding (YouTube first): compliance and security risk register
 
-- **Status:** Draft for stakeholder review. **Gate: no Sprint 4 build of Google-contacting code until the checklist in section 5 is signed.**
+- **Status:** Reviewed by the stakeholder 2026-12-22. Non-Google groundwork approved; **YouTube/Google integration on hold. ALL GATES NOT SIGNED OFF (section 5). No Google-contacting code until the relevant gates are signed (decision D7).**
 - **Date:** 2026-12-22. **Owner:** tech-lead. **Design:** `docs/adr/0006-video-provider-architecture.md`.
 - **Not legal advice.** This register is an engineering assessment. It is not a legal opinion and does not replace review by qualified counsel or a Data Protection Officer. Items marked "needs legal/DPO review" must be decided by them.
 - **Verification status.** Google's official pages could not be opened from our network (HTTP 403 on developers.google.com and support.google.com, 2026-12-22). Every statement about YouTube terms, policies, error codes, quotas or privacy behaviour is **unverified (recollection)** and must be checked against the official text before approval. Statements about our own code were verified in the repository.
@@ -40,7 +40,7 @@ Likelihood and impact: **L**ow, **M**edium, **H**igh. Status: Open, Mitigated by
 | R15 | **API key secret management and quota/DoS** (Option A only): leaked key, quota exhaustion by repeated imports | M | M | Key only in env var, never in the repo, DB, logs or client. Restrict the key to the Data API and to the server IP in the Google console. Import limited to staff, rate-limited, 200-item cap, per-user daily import limit, quota-exhausted message | devops + backend | Open (only if D1 = A) | N | unverified (quota numbers) |
 | R16 | **API data retention and caching limits** (Option A): stored titles, thumbnails or metadata may have refresh or deletion limits | M | M | Store only staff-confirmed lesson fields and `provider_ref`, no raw payload, no thumbnails. Manual refresh. Legal to confirm that staff-edited titles are our content | tech-lead + legal | Open (only if D1 = A) | **Y** | unverified (believed 30-day limit) |
 | R17 | **Playlist size, pagination and re-import**: huge playlists, duplicates, partial failures | M | L | Hard cap 200 items, 50 per API page, preview then single transaction, unique index `(module_id, provider, provider_ref)`, summary counts, idempotent re-import | backend-developer | Mitigated by design | N | verified (design), API paging unverified |
-| R18 | **Clickjacking** of the LMS or of the embedded player | L | M | `frame-ancestors 'none'` and `X-Frame-Options: DENY` (no framing of our app). No overlays on the player. iframe `sandbox` | backend-developer | Mitigated by design | N | verified (no such headers today) |
+| R18 | **Clickjacking** of the LMS or of the embedded player | L | M | `frame-ancestors 'none'` and `X-Frame-Options: DENY` for the app and API, `'self'` and `SAMEORIGIN` for `/uploads/` so PDF lessons keep working (ADR-0009). No overlays on the player. iframe `sandbox` | backend-developer | Mitigated by design | N | verified (no such headers today) |
 | R19 | **Supply chain**: relay page or Google script compromised, new npm dependency | L | H | Zero runtime dependencies kept. Relay page is our own static file. Google script only on the isolated origin. CSP limits hosts. Dependabot and lockfile already in place (Sprint 2) | devops-engineer | Mitigated by design | N | verified (zero-dependency rule, lockfile) |
 | R20 | **Missing or weak CSP and referrer policy**: no headers today; wrong `Referrer-Policy: no-referrer` could break playback | H | M | Add header set in report-only first, then enforce. Use `strict-origin-when-cross-origin`. Audit external `media-src` and the seed video host first | backend-developer | Open | N | verified (no headers today). Referrer requirement unverified |
 | R21 | **Accessibility** of the embedded player and the facade (keyboard, focus, captions, 375px, contrast, iframe `title`) | M | M | UX spec for facade, `title` on iframe, focus management, visible text alternative, test at 375px light and dark per Definition of Done. Player's own captions are YouTube's responsibility | ux-designer + frontend | Open | N | unverified (player accessibility) |
@@ -50,34 +50,38 @@ Likelihood and impact: **L**ow, **M**edium, **H**igh. Status: Open, Mitigated by
 | R25 | **Third-party tracking by the player after consent** (Google may profile the learner on its side) and employer-learner power imbalance weakens "freely given" consent | M | H | Facade clearly offers non-video alternative, "Open on YouTube" never required, no autoplay, privacy-enhanced host, keep the provider off for contexts where consent cannot be free (legal to decide) | legal/DPO | Blocked | **Y** | unverified |
 | R26 | **Service availability and dependency**: Google outage, API change or policy change breaks lessons | M | M | Provider is optional and flagged, fail-closed messages, health view, manual smoke test before releases, architecture lets us replace provider | tech-lead | Accepted | N | unverified |
 
-## 4. Decisions needed from the stakeholder
+## 4. Stakeholder decisions (2026-12-22)
 
-| ID | Decision | Default if not decided |
-|---|---|---|
-| D1 | Playlist import: accept the YouTube Data API (key, quota, API Services Terms, caching limits)? | B only (bulk link paste, no API) |
-| D2 | Name the legal/DPO owner for consent text, privacy notice, DPIA screening, transfers | Provider stays OFF |
-| D3 | Certificates for courses with third-party video require a passed assessment | Yes (recommended) |
-| D4 | Player isolation approach (relay on a second origin vs own message handling) | Spike, prefer relay |
-| D5 | Move session token to an HttpOnly cookie (extra story) | Sprint 5 |
-| D6 | Who signs the go/no-go gates below, and the date | No build starts |
-| D7 | "Open on YouTube instead" link without credit on the consent facade | Yes |
+Principle: security first, LMS functionality second, third-party integrations third. These D1 to D7 replace the draft numbering used in ADR-0006 section 11.
 
-## 5. Compliance approval checklist (go/no-go gates before Sprint 4 build starts)
+| ID | Decision | Status | Effect on risks |
+|---|---|---|---|
+| D1 | Approve bulk video-link import. Defer the YouTube Data API | Decided | R14, R15, R16, R17: API-only risks (R14 partly, R15, R16) are **deferred, not applicable** until the API is reopened. R17 (limits, idempotency) applies to bulk import |
+| D2 | Formal review by the designated data-protection owner before external embeds go live | Decided. Request drafted in `docs/compliance/dpo-review-request.md`, **not yet sent** (stakeholder sends) | R01 to R05, R25 stay Blocked |
+| D3 | Consent-controlled embed. No Google requests before consent | Decided (design requirement) | R01, R02: mitigation is mandatory. Importer preview also makes no Google request (no oEmbed, thumbnails or title fetching) |
+| D4 | Passed assessment required for courses containing third-party videos | Decided. Design in ADR-0006 G-C | R07, R23: mitigation approved. Needs legal confirmation (G3) |
+| D5 | Investigate migration to HttpOnly, Secure, SameSite cookies | Investigated: ADR-0008, recommendation GO (phased, flagged). Awaiting approval to build | R11 residual drops to Medium/Low once built. Does not allow a third-party script in our origin |
+| D6 | Security headers: approve implementation and security testing | Decided. ADR-0009 | R18, R20: approved for build (independent of video) |
+| D7 | No Google-contacting code until all relevant gates are signed off | Decided | See section 5 |
 
-All gates must be marked **Go** by the named signer. Any **No-go** stops YouTube work. Non-Google work (provider registry, headers, tracker refactor, certificate policy) may proceed because it contacts no third party.
+New finding from this round (unrelated to Google's rules, relevant to the DPO answer): **at draft time the demo seed loaded four lessons' videos from `commondatastorage.googleapis.com` (`server/db.js:236`)**, so a deployment with that seed already contacted a Google host when a learner opens those lessons. Fixed in the working tree by LMS-42 (the seed now uses self-hosted `/demo/` clips; uncommitted on 2026-12-22, to be verified once merged). **Databases seeded before the fix keep the Google URLs** until migrated (story H-3 in ADR-0006 G-D, ADR-0009 section 4).
+
+## 5. Compliance approval checklist (go/no-go gates)
+
+**Every gate is NOT SIGNED OFF as of 2026-12-22.** A gate may be signed only by the named signer with a dated note and evidence. Any No-go stops Google-contacting work. Groundwork that contacts no third party (registry, stub provider, bulk import preview, headers, cookie sessions, certificate rule) may proceed, with the zero-contact guard in ADR-0006 G-A.
 
 | Gate | Check | Signer | Status |
 |---|---|---|---|
-| G1 | A human has read the five official sources (ADR-0006 section 12) and confirmed or corrected every "unverified" item that this design depends on | tech-lead + stakeholder | Open |
-| G2 | Legal/DPO has reviewed R01 to R05 and R25, approved the consent mechanism and the notice text, and decided on DPIA and transfers | legal/DPO | Open |
-| G3 | Legal has confirmed that the incentivised-viewing prohibition is not triggered by our completion and certificate rules, and approved the assessment requirement (R07) | legal + product-owner | Open |
-| G4 | YouTube API Services Terms and Developer Policies have been read in full and the embedding obligations (player unmodified, notices, branding) are reflected in the UX spec (R06) | tech-lead + ux-designer | Open |
-| G5 | Decision D1 recorded. If A: key handling, quota and caching limits accepted (R14 to R16) | stakeholder | Open |
-| G6 | Decision D4 recorded and the 2-point spike shows the chosen isolation works with the real player (R11, R12) | tech-lead | Open |
-| G7 | CSP and header set agreed and run in report-only against the existing app with no violations (R20) | backend-developer | Open |
-| G8 | Provider flag default OFF confirmed in code and docs; offline tests prove zero Google contact before consent | qa-engineer | Open |
-| G9 | Production privacy policy page and learner-facing consent switch exist | product-owner | Open |
-| G10 | Production enablement requires a recorded sign-off of G1 to G9 and a separate release note | stakeholder | Open |
+| G1 | A human has read the official sources (section 6) and confirmed or corrected every "unverified" item that this design depends on | tech-lead + stakeholder | NOT SIGNED OFF |
+| G2 | Data-protection owner has reviewed R01 to R05 and R25, approved the consent mechanism and the notice text, and decided on DPIA and transfers (D2) | data-protection owner | NOT SIGNED OFF (request not yet sent) |
+| G3 | Legal has confirmed the incentivised-viewing rule is not triggered by our completion and certificate rules, and approved the assessment requirement (R07, D4) | legal + product-owner | NOT SIGNED OFF |
+| G4 | YouTube API Services Terms and Developer Policies read in full; embedding obligations reflected in the UX spec (R06) | tech-lead + ux-designer | NOT SIGNED OFF |
+| G5 | Data API decision (D1): **deferred**. Only reopened with key handling, quota and caching limits accepted (R14 to R16) | stakeholder | NOT APPLICABLE while deferred; NOT SIGNED OFF |
+| G6 | Player isolation approach chosen by an approved test against the real player (R11, R12). The Google-free part is done: ADR-0008 and `docs/spikes/token-isolation/` | tech-lead | PARTIAL: Google-free evidence done, real-player test NOT SIGNED OFF |
+| G7 | CSP and header set run in report-only on the existing app with no violations (R20, ADR-0009 stories H-1, H-2) | backend-developer | NOT SIGNED OFF (not built) |
+| G8 | Provider flag default OFF in code and docs; offline tests prove zero Google contact before consent (ADR-0006 G-A guard) | qa-engineer | NOT SIGNED OFF (not built) |
+| G9 | Production privacy policy page and learner-facing consent switch exist | product-owner | NOT SIGNED OFF |
+| G10 | Production enablement of third-party video requires a recorded sign-off of G1 to G9 and a separate release note | stakeholder | NOT SIGNED OFF |
 
 ## 6. Sources that must be checked by a human
 1. https://developers.google.com/youtube/iframe_api_reference

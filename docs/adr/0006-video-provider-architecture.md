@@ -1,9 +1,95 @@
 # ADR-0006: Video-provider architecture and YouTube playlist lessons
 
-- **Status:** Proposed. For stakeholder review. **No YouTube code may be written until the go/no-go gates in `docs/compliance/video-embedding-risk-register.md` are signed off.**
-- **Date:** 2026-12-22. **Author:** tech-lead (task B1, Sprint 3 documentation only).
+- **Status:** Partially accepted. Non-Google groundwork approved in principle; YouTube/Google integration on hold. **No Google-contacting code may be written until all relevant go/no-go gates in `docs/compliance/video-embedding-risk-register.md` are signed off. As of 2026-12-22 none is signed off.**
+- **Date:** 2026-12-22 (B1 draft), revised 2026-12-22 (B7, after the stakeholder decisions below). **Author:** tech-lead.
+- **Revision note (B7):** sections 0 to 14 below are the original proposal. Where they conflict with the "Decisions" and "Approved groundwork" sections that follow this header block, those win. In particular: the YouTube adapter, consent facade, Data API import and player architecture (sections 3.4 for YouTube, 4 option A, 5, 6) are **on hold**; the player architecture is **provisional** pending ADR-0008 and gate G6; security remediation (ADR-0008 cookies, ADR-0009 headers) is **separate from, and ahead of,** video work and must not be mixed with it in any change.
 - **Related:** ADR-0004 (LMS-13 spike), ADR-0005 (fail-closed completion, accepted), `docs/compliance/video-embedding-risk-register.md`.
 - **Not legal advice.** See the notice in the risk register.
+
+## Decisions (stakeholder, 2026-12-22)
+
+Principle: **security first, LMS functionality second, third-party integrations third.** The stakeholder's D1 to D7 below **replace the draft D1 to D7 in section 11** (numbering differs).
+
+| ID | Decision | Effect on this design |
+|---|---|---|
+| D1 Playlist import | Approve bulk video-link import. Defer the YouTube Data API. | Option B only. Option A (section 4) is on hold. No API key, no playlist-URL import. |
+| D2 Legal review | Formal review by the designated data-protection owner before external embeds go live. | Request drafted in `docs/compliance/dpo-review-request.md` (to be sent by the stakeholder). Gates G2, G3, G9 stay open until that review is recorded. |
+| D3 Consent | Consent-controlled embed. **No Google requests before consent.** | Click-to-load facade (section 5) is mandatory. The facade and the player stay on hold. Includes **no thumbnails, no oEmbed, no title fetching**, in the importer too. |
+| D4 Certificates | A passed assessment is required for courses containing third-party videos. | Section G-C below. Derived server rule, dormant until a provider lesson exists. |
+| D5 Authentication | Investigate migration to HttpOnly, Secure, SameSite cookies. | Done: ADR-0008, recommendation GO, phased, flagged. Awaiting approval to build. |
+| D6 Security headers | Approve implementation and security testing. | ADR-0009. Approved. |
+| D7 Go/no-go | No Google-contacting code until all relevant approval gates are signed off. | Register gates G1 to G10: **none signed off**. A guard test (section G-A) enforces "no outbound code" in the groundwork. |
+
+**Approved in principle (Sprint 4 groundwork, no Google contact):** provider registry and adapter architecture; security headers (ADR-0009); cookie-migration investigation (ADR-0008, done) and, if approved, its three stories; certificate assessment requirement; bulk video-link import with preview and staff-entered durations.
+
+**On hold:** YouTube player implementation; Google API key and Data API integration; any Google network request before consent; production release of third-party video.
+
+**Constraints on the work:** evidence by automated security tests and written acceptance criteria; every change independently reviewable; **security remediation is never mixed with video integration** (separate branches, separate reviews, see the story plan).
+
+## Approved groundwork, designed for zero Google contact
+
+### G-A. Provider registry and adapters (revised)
+
+What changes versus section 3:
+- The registry (`server/video/index.js`) and the contract (`parseUrl`, `canonicalUrl`, `validateRef`, `embed`, `privacy`, `capabilities`) are built, with **two** registered providers: `file` (today's behaviour, the baseline) and `stub` (test-only, enabled only when `LMS_VIDEO_PROVIDERS=stub`, never in production). **No `youtube` module is committed until its gates are signed off**, so there is no Google URL builder, host list or script reference in the repository. (The pure URL parser for YouTube is added with the player story, not before.)
+- The registry separates two capabilities: `parse` (pure string logic, can run for staff preparation) and `playback` (flag, default off). A course that contains a lesson whose provider has `playback` off cannot be published (409 `PROVIDER_DISABLED`). Learners therefore never see a broken lesson.
+- The client adapter layer is built with the HTML5 adapter and a stub adapter only (story 4.3 extracts `createTracker`; unchanged behaviour). The anti-skip cap, staff-set duration and fail-closed rule are untouched and covered by the same tests run against `stub`.
+- **Zero-contact guard** (D7, D3), three layers:
+  1. A unit test scans `server/video/**` and `public/video/**` and fails on `fetch(`, `XMLHttpRequest`, `http.request`, `https.request`, `net.connect`, `new Image`, `<script src`, `<iframe` or `new WebSocket`.
+  2. Every e2e context already aborts non-local requests (`routeExternal`); the import and registry journeys additionally assert **zero aborted external requests**.
+  3. The CSP of ADR-0009 lists no provider host while no provider is enabled.
+- Adding a provider later stays the six-step recipe in section 3.5.
+
+### G-B. Bulk video-link import (approved; preview with no network request)
+
+Staff open a module and choose "Add several videos". They paste links (one per line, or one per line with `<link> | <title> | <duration>`), up to 100 lines.
+
+| Aspect | Design |
+|---|---|
+| Endpoints | `POST /api/modules/:id/lessons/import/preview` (staff) returns the parsed table and creates nothing; `POST /api/modules/:id/lessons/import` (staff) commits. Both take `{ provider, lines: [{ url, title?, duration? }] }`. Staff only, `roles(...STAFF)`. Preview is **pure server-side parsing: no outbound request of any kind**, no oEmbed, no thumbnail, no title lookup. Titles default to "Video N" (or a title-cased id placeholder, never fetched), and staff type the real ones. |
+| Preview rows | `{ line, status: 'ok'/'duplicate'/'invalid', ref, canonical_url, title, duration_sec, errors[] }`. The client shows the table and lets staff edit title, description and duration before committing. Durations accept `270`, `4:30`, `1:04:30` (existing parser, LMS-16). |
+| Validation messages | `Line 3: not a recognised link for <provider>`; `Line 5: duplicate of line 2`; `Line 7: already in this module`; `Line 9: duration required (1 second to 24 hours)`; `Too many lines (max 100)`; `Provider not available`. A single bad line never blocks the others in preview; commit refuses the whole request if any line is invalid (all or nothing, one `tx`). |
+| Limits | 100 lines, 2000 chars per line, body 200 KB (`readJson` already caps at 2 MB), titles 200 chars, descriptions 5000. Text is plain, control characters stripped, always `esc()` on output. |
+| Idempotency | `uq_lessons_provider_ref` (section 3.2): same `(module, provider, ref)` is reported `duplicate` and skipped. A repeated commit of the same payload creates nothing and returns `{ created: 0, skipped: n }`. |
+| Durations | Mandatory per line, integer 1 to 86400, enforced by the existing `checkLesson()` per row. No duration, no commit. This honours "staff-entered duration stays authoritative". |
+| Registry hook | `registry.get(provider).parseUrl(line.url)` and `validateRef`. With only `file` and `stub` registered, the feature is fully testable offline. For `file` the "link" is an `/uploads/...` path or an approved internal URL (external media hosts are being closed under ADR-0009 D8). |
+| Output | One `video_imports` row (counts only) and N lessons appended to the module in line order. Course publish gate: refused while any lesson has `duration_sec = 0` or its provider's playback is off. |
+| Audit | `video_imports.created_by`, `created_at`, `summary_json`. |
+
+### G-C. Certificate assessment requirement (D4)
+
+Today `recomputeProgress` (`server/server.js:108-122`) inserts a certificate whenever every item is complete, and a quiz item is complete only when passed (`courseItems`, `completed: !!q.passed`). So "all items complete" already implies "all quizzes passed". The gap is the case of **no quiz at all**.
+
+Design:
+- Migration: `ALTER TABLE courses ADD COLUMN cert_policy TEXT NOT NULL DEFAULT 'completion'` (idempotent via `addColumn`). Allowed values `completion`, `assessment`. Existing rows stay `completion`. **No retroactive change:** issued certificates are never revoked or rewritten, existing enrolments and `completed_at` values are untouched.
+- One helper, `certificateEligible(courseId)`, next to `recomputeProgress`: effective policy is `assessment` if the stored value is `assessment` **or** the course contains any lesson with `provider <> 'file'`. Under `assessment` the course must contain at least one gradeable quiz (one with at least one question or an LMS-6 bank draw; one definition shared with LMS-6). Combined with "all items complete" this yields "a passed assessment".
+- `recomputeProgress` still stores `progress` and `completed_at` (the learner has completed the course), and inserts the course certificate only if `certificateEligible`. The learner sees "Course complete. A certificate needs a passed assessment, and this course has none" when ineligible. Staff see a publish warning on any provider course with no quiz.
+- **Paths (ADR-0007, LMS-5b):** a path certificate is issued when every course in the path is complete. Without a rule, a path would be a back door to a certificate for watching alone. So `issuePathCertificates` requires each member course to be complete **and** `certificateEligible`. One shared function, no duplicate rules. Because no course contains a provider lesson yet, and every existing course is `completion`, **nothing changes today**: both rules are dormant until a provider lesson exists. They can ship before any Google work.
+- Optional (1 point): a "Require a passed assessment for the certificate" checkbox in the course editor sets `cert_policy = 'assessment'` for any course.
+- Tests: default and migration idempotency; a `file`-only course certifies as before; a course with a `stub` lesson and no quiz reaches 100% with no certificate; with a passed quiz it certifies; `cert_policy = 'assessment'` on a `file` course behaves the same; paths follow the same rule; issued certificates survive a later policy change; verify page unchanged.
+
+### G-D. Revised Sprint 4 groundwork story plan (supersedes section 13 for planning)
+
+Each row is its own branch, review and merge; **no row mixes security remediation with video work.** Estimates are Fibonacci. Sprint 4 holds about 15 to 19 points, so the rows are ordered by priority and the Scrum Master cuts the line.
+
+| Order | ID | Story | Pts | Owner | Branch | Depends |
+|---|---|---|---|---|---|---|
+| 1 | H-1 | Security headers and CSP in report-only, plus the inline `onclick` refactor (ADR-0009) | 3 | backend-developer, frontend-developer | `sec/headers` | none |
+| 2 | H-2 | CSP enforce after zero violations; headers e2e; flip default (ADR-0009) | 2 | backend-developer, qa-engineer | `sec/headers-enforce` | H-1 |
+| 3 | H-3 | Seed clips self-hosted: **already done in the working tree as LMS-42** (uncommitted on 2026-12-22). Remaining: commit/merge it, add an idempotent migration for databases seeded earlier (their rows still point at the Google host), drop the seed host from the e2e allowance (ADR-0009 section 4) | 1 | backend-developer, qa-engineer | `data/seed-videos` (LMS-42) | before H-2 enforce |
+| 4 | SC-1 | Cookie sessions, server side, CSRF guard, flag (ADR-0008) | 3 | backend-developer | `sec/cookie-server` | H-1 |
+| 5 | SC-2 | Cookie sessions, client and e2e helpers (ADR-0008) | 3 | frontend-developer, qa-engineer | `sec/cookie-client` | SC-1 |
+| 6 | C-1 | Certificate assessment rule, `cert_policy`, path interplay (G-C) | 3 | backend-developer | `feat/cert-policy` | LMS-5b merged |
+| 7 | P-1 | Provider registry, `file` and `stub` providers, schema migration, zero-contact guard, publish gate (G-A) | 5 | backend-developer | `feat/provider-registry` | none |
+| 8 | P-2 | Client `createTracker` and HTML5/stub adapters, no behaviour change (3.4) | 3 | frontend-developer | `feat/video-adapters` | none |
+| 9 | I-1 | Bulk video-link import with preview (G-B) | 5 | backend-developer, frontend-developer | `feat/bulk-link-import` | P-1 |
+| 10 | SC-3 | Token out of login body for web clients, ops note (ADR-0008) | 2 | backend-developer, devops-engineer | `sec/cookie-finish` | SC-2 |
+
+Total 30 points. Suggested Sprint 4 cut at about 18: H-1, H-2, H-3, SC-1, SC-2 (security first), then C-1 if capacity remains. P-1, P-2, I-1 follow. Files per story are as in ADR-0008 and ADR-0009 and sections G-A to G-C; stories that edit `server/server.js` run in series. **Never in this plan:** a YouTube module, a player adapter for Google, a consent facade that loads anything external, the Data API.
+
+### G-E. Evidence required for each story (Definition of Done addition)
+
+Each story lists its acceptance criteria in Given/When/Then and names the automated test that proves each one, as in ADR-0008 and ADR-0009. Security stories additionally attach the output of `node docs/spikes/token-isolation/run.cjs` (20 claims) when they touch sessions or headers.
 
 ## 0. Executive summary (one page, for decision)
 
@@ -187,6 +273,8 @@ The token lives in `localStorage.lms_token`, readable by any script running in t
 **Recommendation.** Do a 2-point spike first. Preferred outcome: **option 3** (cross-origin relay), with **option 2** as the fallback if a second origin is impractical, and **never option 1 without option 5**. Option 5 is recommended anyway as defence in depth, scheduled in Sprint 5 unless D4 picks option 1 (then it becomes a prerequisite). Regardless of option, send the lesson page **no token to the player page and no LMS URL parameters containing user data** to Google (the iframe `origin` parameter is our site origin only).
 
 ## 7. Browser hardening
+
+> **Superseded by ADR-0009** for the header set (approved, D6). Corrections found while designing it: `X-Frame-Options: DENY` and `frame-ancestors 'none'` would break our own PDF lessons, so `/uploads/` uses `SAMEORIGIN` and `'self'`; the policy uses `style-src-attr 'unsafe-inline'` because the app has 84 inline `style=` attributes; and `frame-src` lists no external host until a provider is approved. The iframe attribute list below applies only when a provider is approved.
 
 Add one server-side header set (a new, small middleware in `server/server.js`), applied to all responses:
 - `Content-Security-Policy`: `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'` (the SPA uses inline style attributes, verify before enforcing); `img-src 'self' data: blob:`; `media-src 'self' https:` (staff can paste external video file URLs today, to be reviewed); `connect-src 'self'`; `frame-src 'self' <provider hosts when enabled>`; `frame-ancestors 'none'`; `object-src 'none'`; `base-uri 'self'`; `form-action 'self'`. With option 3 the `script-src` for Google is on the **relay origin only**, never on the LMS origin. With the flag off, no Google host is listed. Roll out in report-only mode first (`Content-Security-Policy-Report-Only`), then enforce. `public/index.html` has one module script and no inline script (verified), which suits `script-src 'self'`.
