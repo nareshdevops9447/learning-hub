@@ -81,6 +81,13 @@ jobs:
         # pipefail (explicit shell, also set by `defaults` above): fail if e2e fails, not tee.
         shell: bash
         run: npm run e2e 2>&1 | tee e2e-output.log
+      # CI-1: job logs need authentication, annotations and the step summary do not. On failure only,
+      # turn the TAP log into ::error annotations (first 10 failing tests), the TAP totals and runner facts.
+      # The script treats the log as data (escapes % CR LF, strips a leading ::), never exits non-zero,
+      # and the e2e step above has already failed the job, so this step cannot make it pass.
+      - name: e2e failure summary (annotations)
+        if: failure()
+        run: node .github/scripts/e2e-failure-summary.mjs e2e-output.log
       - name: Upload e2e output on failure
         if: failure()
         uses: actions/upload-artifact@v6

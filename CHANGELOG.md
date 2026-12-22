@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.3.0] - 2026-12-22 (Sprint 3)
 
-Sprint 3 (features and account security) on branch `sprint-3`. Test counts at the snapshot: `npm test` 314 and `npm run e2e` 131 passing (0 failed, 0 todo).
+Sprint 3 (features and account security) on branch `sprint-3`. Test counts at the snapshot: `npm test` 315 and `npm run e2e` 131 passing (0 failed, 0 todo).
 Product Owner acceptance (2026-12-22): **all Sprint 3 stories are accepted:** LMS-18, LMS-17, LMS-25, LMS-19, LMS-22, LMS-6, LMS-5a and LMS-5b, plus LMS-42 (brought forward). **BUG-6 is closed.**
 
 ### Added
@@ -17,7 +17,7 @@ Product Owner acceptance (2026-12-22): **all Sprint 3 stories are accepted:** LM
 - **Question bank** (LMS-6): `quizzes.draw_count` ("Questions per attempt", 0 = all) and `quiz_attempts.question_ids`. The draw is stored when the attempt starts, so resuming shows the same questions; only drawn questions are graded and reviewed. `GET /api/quizzes/:id` adds `draw_count`, `questions_per_attempt` and `open_attempt`.
 - **"No length set" badge** (LMS-22, accepted): the course builder marks video lessons without a duration, with a **Set length** button and a summary.
 - **New 400 messages:** `Role must be learner, instructor, manager or admin` (LMS-25), `Questions per attempt must be between 1 and N (or 0 for all)`, `Answers must be lists of option numbers` (BUG-6), and the path messages listed in the README.
-- **Tests:** `npm test` 191 to 314 (new files `user-validation`, `reset-links`, `quiz-draw`, `quiz-draw.unit`, `quiz-settings`, `url-validation`, `seed-hosts`, `paths`, `path-certificates`); `npm run e2e` 62 to 131 (new `account-security`, `no-length-badge`, `question-bank`, `learning-paths`, `path-certificates`, `xss-sinks`, `no-external-hosts`). The e2e harness now fails any test that reaches an unstubbed non-local host.
+- **Tests:** `npm test` 191 to 315 (new files `user-validation`, `reset-links`, `quiz-draw`, `quiz-draw.unit`, `quiz-settings`, `url-validation`, `seed-hosts`, `paths`, `path-certificates`); `npm run e2e` 62 to 131 (new `account-security`, `no-length-badge`, `question-bank`, `learning-paths`, `path-certificates`, `xss-sinks`, `no-external-hosts`). The e2e harness now fails any test that reaches an unstubbed non-local host.
 
 ### Changed
 - **Admin password change cancels the user's unused reset links** (LMS-18), in the same transaction as the password change, lock clear and session revocation.

@@ -5,7 +5,7 @@ Zero runtime dependencies: Node.js ≥ 22.13 (built-in `node:http` + `node:sqlit
 
 ```bash
 npm start          # http://localhost:3000  (creates data.db with demo data on first run)
-npm test           # API tests, 314 tests (node:test, no install needed)
+npm test           # API tests, 315 tests (node:test, no install needed)
 npm run e2e        # Playwright browser journeys, 131 tests (see "Testing"; needs Playwright + Chromium)
 npm run reset      # wipe the database and reseed
 ```
@@ -406,7 +406,7 @@ server/paths.js          learning paths and path certificates (ADR-0007), mounte
 server/quiz-draw.js      pure helpers for random question draws (LMS-6)
 public/                  demo/ (four self-hosted clips), index.html, app.js (hash-routed SPA incl. reset page and notifications bell),
                          styles.css (light/dark, responsive)
-test/*.test.js           npm test (314): api (locking, anti-skip, grading, certificates, permissions), appraisals,
+test/*.test.js           npm test (315): api (locking, anti-skip, grading, certificates, permissions), appraisals,
                          auth (lockout, reset links), health, notifications, users (LMS-9/10), enrollments
                          (LMS-11, BUG-3), sql-scope (LMS-8), video-integrity (LMS-16/20), ci-config (workflow guards)
 test/e2e/                npm run e2e (131): helpers.cjs (shared Playwright harness), *.e2e.cjs specs

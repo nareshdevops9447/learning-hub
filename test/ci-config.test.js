@@ -163,3 +163,17 @@ test('LMS-14 AC2/AC3: the browser cache key includes runner.os and the pinned Pl
   assert.match(key, /\$\{\{\s*steps\.pw\.outputs\.version\s*\}\}/, `cache key lacks the Playwright version: ${key}`);
   assert.match(cache[0], /^\s*path:\s*~\/\.cache\/ms-playwright\s*$/m, 'cache must hold the browsers only');
 });
+
+// CI-1: on failure the e2e job turns the TAP log into annotations. It must never hide the failure.
+test('CI-1: the e2e job has an if: failure() summary step after the e2e step that cannot make the job pass', () => {
+  const e2e = steps(jobBlocks(ciYml).e2e);
+  const run = e2e.findIndex(s => /^\s*(-\s*)?(name:\s*npm run e2e|run:\s*npm run e2e)/m.test(s) && /npm run e2e 2>&1 \| tee e2e-output\.log/.test(s));
+  assert.ok(run >= 0, 'the e2e step must still tee its output to e2e-output.log');
+  const sum = e2e.findIndex(s => /e2e-failure-summary\.mjs/.test(s));
+  assert.ok(sum > run, 'the summary step must come after the e2e step');
+  assert.match(e2e[sum], /^\s*if:\s*failure\(\)\s*$/m, 'the summary step must run only on failure()');
+  assert.doesNotMatch(e2e[sum], /continue-on-error/, 'no continue-on-error on the summary step');
+  assert.doesNotMatch(e2e[run], /continue-on-error|\|\|\s*true/, 'the e2e step itself must still fail the job');
+  assert.doesNotMatch(jobBlocks(ciYml).e2e, /continue-on-error/, 'no continue-on-error anywhere in the e2e job');
+  assert.ok(fs.existsSync(path.join(root, '.github/scripts/e2e-failure-summary.mjs')), 'the summary script exists');
+});
