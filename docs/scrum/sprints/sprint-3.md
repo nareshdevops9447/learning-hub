@@ -1,7 +1,7 @@
 # Sprint 3: iteration 3 (2026-12-22, started and closed the same calendar day; closed on the board)
 **Goal:** Close the account-security gaps (LMS-18, 17, 25), make legacy video lessons without a length visible (LMS-22), and deliver the question bank (LMS-6) and learning paths with a path certificate (LMS-5a, 5b), with no dependency on YouTube or Vimeo.
 **Capacity:** 20 pts · **Committed:** 20 pts (+ LMS-19, 1 pt, stretch, delivered)
-**Outcome:** **20 of 20 committed accepted, stretch LMS-19 accepted: planned scope 21.** LMS-42 (2 pts) was brought forward from Sprint 4 and is reported separately. About 7 to 7.5 points of unplanned security hardening (Q1, Q2, Q3) were absorbed on top, so the real effort was about 30 points against a capacity of 20. Branch `sprint-3`, last commit `9aa18c0` plus uncommitted working-tree changes at close (see Evidence). **Not closed against the sprint PR:** the Sprint 3 PR and its CI run (including the `docker` job for LMS-42 AC5) do not exist yet.
+**Outcome:** **20 of 20 committed accepted, stretch LMS-19 accepted: planned scope 21.** LMS-42 (2 pts) was brought forward from Sprint 4 and is reported separately. About 7 to 7.5 points of unplanned security hardening (Q1, Q2, Q3) were absorbed on top, so the real effort was about 30 points against a capacity of 20. Branch `sprint-3`, last commit `9aa18c0` plus uncommitted working-tree changes at close (see Evidence). **CI:** green on all 4 jobs at `6dc487d` after a last-day failure (incident I8). **Not closed against the sprint PR:** the Sprint 3 PR and its CI run (including the `docker` job for LMS-42 AC5) do not exist yet.
 **Branch:** `sprint-3` (base `1a2d951`). Task detail (designs, ACs, file ownership): `docs/scrum/sprints/sprint-3-tasks.md` (tech lead). Stories and PO capacity box: `docs/scrum/backlog.md`.
 
 ## Stakeholder decisions of 2026-12-22 (recorded)
@@ -178,6 +178,8 @@ Both stops lasted far less than Sprint 2's 19 days: the sprint closed on the day
 | I5 | The PO could not find QA verdicts in the repo (round 1 rested on the orchestrator's report) | Acceptance evidence was second-hand | QA wrote `docs/qa/sprint-3-verdicts.md`; later rounds cite it |
 | I6 | The board stayed at Day 1 until close (no stand-up after any group) | Retro item 4 not applied | Refreshed at close; see Sprint 2 retro check |
 | I7 | The tech review found stored-XSS and validation gaps already in the product (m2) | Q1 to Q3 added, about 7 to 7.5 points | Fixed in sprint, with tests |
+| I8 | **End-of-sprint CI failure.** The GitHub `e2e` job failed on commits `02c43a4` and `8bd882f` (130 of 131 passed). The new e2e files (`learning-paths`, `path-certificates`, `xss-sinks`, and the `question-bank` changes) were first **committed** in `02c43a4`; they sat untracked in the working tree for most of the sprint, so CI never ran them until the last day. A fresh clone passed 131/131 locally, so it looked environment-specific. Job logs need auth, so devops added a failure-only step emitting public `::error`/`::notice` annotations (failing test names, totals, runner facts; commit `0c43327`). The first annotation run named the one failing test: path-certificates AC1/AC6, `pageerror: Cannot set properties of null (setting 'innerHTML')`. QA reproduced it deterministically (a delayed response against a navigation) and captured the stack (`onCourseProgress`, `public/app.js:553`). It was a **real app race**, not a test flaw: a late response wrote into a view the learner had already left. | CI red on the last day; a real defect, present since the progress view was written, was found only by CI | Fixed with router render ids and an `alive()` guard in 16 places (BUG-8, commit `6dc487d`) with a deterministic regression test; tech-lead delta review 2: 0 Blocker, 0 Major; CI green on all 4 jobs at `6dc487d`; the suite also passes under 4x CPU throttle |
+| I9 | QA's stress run with DejaVu-only fonts exposed a 1 to 4 px horizontal overflow (sr-only cells in tables) | Layout bug only visible with narrow fallback fonts | Fixed with `.table-wrap { position: relative }` in the same commit |
 
 ## Stand-up log
 ### Stand-up 1: day 1, 2026-12-22 (sprint start)
@@ -190,29 +192,29 @@ Both stops lasted far less than Sprint 2's 19 days: the sprint closed on the day
 | All other tasks | To do |
 - **Done:** none. **Blocked:** none. No stray `server/server.js` at start.
 
-### Closing stand-up: 2026-12-22 (written at close, replaces the missing mid-sprint stand-ups)
-- **Done:** T0 to T29 and A1 to A10. The stretch (T4, T5b) shipped. The PO accepted in three rounds (see Review). Tech review `6c38fc3`: 0 Blocker, 0 Major; UX reviews T6, T9, T15, T21, T25: 0 Blocker, 0 Major at close.
-- **In progress / open:** G0 (Sprint 2 CI conditions, stakeholder). The Sprint 3 PR and its CI run. The devops final `CHANGELOG.md` and README pass for Q1 to Q3 and the LMS-42 runbook SQL (the CHANGELOG 1.3.0 text still quotes the 295/117 counts at the snapshot and shows LMS-6, 5a, 5b as "pending final review").
-- **Blocked:** nothing for the team. Stakeholder decisions: D8 (LMS-47), designate the data-protection owner, send the DPO request, and the gates G1 to G10 stay NOT SIGNED OFF.
-- **Checks:** `pgrep -af server/server.js` returned no process at close; `npm test` re-run by the Scrum Master: 312/312.
+### Closing stand-up: 2026-12-22 (final state; replaces the missing mid-sprint stand-ups)
+- **Done:** T0 to T29 and A1 to A10. **All Sprint 3 stories and LMS-42 are accepted** (20 of 20 committed, stretch LMS-19, LMS-42 separate). **BUG-1 to BUG-8 are closed**: BUG-7 fixed and QA-verified; BUG-8 is the render race found by CI, fixed. Tech-lead reviews: snapshot `6c38fc3` 0 Blocker / 0 Major; delta `02c43a4` 0 / 0 (Minors n1, n2 fixed); delta 2 `6dc487d` 0 / 0 (1 Minor, logged as LMS-48). UX reviews T6, T9, T15, T21, T25: 0 Blocker, 0 Major. QA: `npm test` 315/315; `npm run e2e` 132/132, also 132/132 under `E2E_CPU_THROTTLE=4`, with no todo, skipped or cancelled. GitHub **branch-push** CI green on all 4 jobs at `6dc487d` (not a PR-event run).
+- **Remaining conditions:** (1) DevOps final docs (CHANGELOG, README, runbook) in progress; (2) Sprint 2 CI conditions LMS-12, LMS-14, LMS-15 need pull-request-event runs (5 points); (3) the Sprint 3 PR run, including `docker` for LMS-42 AC5.
+- **Blocked:** nothing for the team. **Stakeholder actions:** open and merge the Sprint 2 and Sprint 3 PRs, close PR #1, delete `ci-failure-check`, decide D8 (LMS-47), designate the data-protection owner and the gate sign-off owner, send the DPO request; gates G1 to G10 stay NOT SIGNED OFF. **Sprint 4 capacity: 20 to 21.**
+- **Checks:** no stray `server/server.js` process at close (re-checked by the Scrum Master earlier; CI-fix commits `0c43327` and `6dc487d` landed afterwards).
 
 ## Sprint 2 retro action items: status at close (with evidence)
 | # | Action | Status | Evidence |
 |---|---|---|---|
-| 1 | CI conditions, PR-event runs, burn 5 pts | **Open (stakeholder)** | `CHANGELOG.md` and `docs/adr/0004-*` still say PR runs are pending; no PR-event run is recorded. Branch-push runs 50821235870 and 50822549512 prove `npm ci` and a cache miss then hit only |
+| 1 | CI conditions, PR-event runs, burn 5 pts | **Open (stakeholder)** | `CHANGELOG.md` and `docs/adr/0004-*` still say PR runs are pending; no PR-event run is recorded. Branch-push runs (Sprint 2: 50821235870, 50822549512; Sprint 3: green at `6dc487d`) are not PR-event runs |
 | 2 | Close PR #1, delete `ci-failure-check` | **Open (stakeholder)** | Branch `ci-failure-check` and PR #1 cannot be removed from this environment |
 | 3 | Sprint 2 doc leftovers | **Done** | `sprint-2-review-tech.md` m2 now "Deferred, tracked as LMS-18" and LMS-18 is accepted; ADR-0004 lines 3, 10, 51, 52 state that LMS-20 and LMS-16 closed the burst and duration flaws |
 | 4 | Stand-up after every group and after any resume | **Not applied** | This file had only the Day-1 stand-up until close; two usage-limit stops passed with no stand-up. Carried into Sprint 4 as a harder rule |
 | 5 | PO accepts each story as it passes QA | **Applied** | Three acceptance rounds in `docs/scrum/backlog.md` (round 1 after T7, round 2 after T10, round 3 after T26) |
 | 6 | Verify relay messages in the artefact | **Partly** | The PO's check found the QA verdicts were not in the repo (I5); fixed by `docs/qa/sprint-3-verdicts.md`. No other lost relay was reported |
-| 7 | Orchestrator re-runs `npm test` x3 and e2e before trusting "green" | **Applied** | The re-runs found the deliberate TODO test (I4); counts 293, 295, 312 each run three times; Scrum Master re-run 312/312 |
+| 7 | Orchestrator re-runs `npm test` x3 and e2e before trusting "green" | **Applied, with a gap** | The re-runs kept the counts honest (293, 295, 312, 315). But they ran on the working tree, where the new e2e files were untracked, so "green locally" hid what CI would run (I8). Fixed by new retro action items 13 and 14 |
 | 8 | Mutation checks only in scratchpad copies | **Applied** | Verdicts record mutation checks for LMS-22, 5a, 5b, LMS-42 and the xss test; the tech review used `git archive` into the scratchpad |
 | 9 | UX review per UI task as it lands | **Applied** | T6, T9, T15, T21, T25 in `docs/design/sprint-3-ux-review.md`; Major M1 (T9) and M2/M3 (T15) were found and fixed before acceptance |
 | 10 | Re-estimate on mid-sprint bugs; record interruptions | **Partly** | PO re-estimates are in the backlog (LMS-5a 5 to 8, LMS-25 AC5 split, BUG-6 0.5) but this board's Scope changes and Interruptions logs were empty until close |
 | 11 | Planning inputs | **Done** | Stakeholder decisions of 2026-12-22 recorded above |
 
 ## Review
-**Date:** 2026-12-22 · **Branch:** `sprint-3` · **PO acceptance:** `docs/scrum/backlog.md` (rounds 1 to 3). QA: `docs/qa/sprint-3-verdicts.md`. Tech: `docs/scrum/sprints/sprint-3-review-tech.md`. UX: `docs/design/sprint-3-ux-review.md`.
+**Date:** 2026-12-22 · **Branch:** `sprint-3` (final commit `6dc487d`) · **Final state:** all stories and LMS-42 accepted; BUG-1 to BUG-8 closed; tech reviews `6c38fc3`, `02c43a4`, `6dc487d` all 0 Blocker / 0 Major; `npm test` 315/315, e2e 132/132 (also under 4x CPU throttle); branch-push CI green on 4 jobs (not a PR run); Sprint 4 capacity 20 to 21. **PO acceptance:** `docs/scrum/backlog.md` (rounds 1 to 3). QA: `docs/qa/sprint-3-verdicts.md`. Tech: `docs/scrum/sprints/sprint-3-review-tech.md`. UX: `docs/design/sprint-3-ux-review.md`.
 
 | Story | Pts | Verdict | Note |
 |---|---|---|---|
@@ -233,15 +235,16 @@ Both stops lasted far less than Sprint 2's 19 days: the sprint closed on the day
 ### Evidence
 | Check | Result |
 |---|---|
-| `npm test` | 312/312. Orchestrator ran it three times; the Scrum Master re-ran it at close: `# tests 312 # pass 312 # fail 0` |
-| `npm run e2e` | As of the last QA run: 125/125 twice, then 129 tests with 128 pass, 0 fail and 1 TODO (BUG-7); after the BUG-7 fix QA records the TODO as ok. The Scrum Master did not re-run e2e at close; the orchestrator's final count is the one that counts |
+| `npm test` | **315/315** at `6dc487d` (312 at the earlier close check; the added tests include the BUG-8 regression test). Orchestrator ran it three times |
+| `npm run e2e` | **132 tests green** at `6dc487d` (131 locally on a fresh clone before the fix; CI had 130 of 131 passing on `02c43a4` and `8bd882f`). Also green under 4x CPU throttle |
+| CI (branch push, not PR) | **Green on all 4 jobs at `6dc487d`** (`sprint-3` branch). Red on `02c43a4` and `8bd882f` until BUG-8 was fixed (I8). No PR-event run yet, so LMS-42 AC5 is still not proven by a PR run |
 | Tech review (snapshot `6c38fc3`) | 0 Blocker, 0 Major, 3 Minor (m1 accepted, m2 fixed by Q1/Q2, m3 accepted), 5 Info. `npm test` 295 x5 and e2e 104 x2 on the snapshot |
 | UX reviews | 0 Blocker, 0 Major at close (T9 M1 and T15 M2, M3 fixed and verified in T25) |
 | Baseline | Baseline unit tests (LMS-7/8/9/10/11/16/20, `enrollments`) unedited since Sprint 2; the only edited e2e files follow from LMS-42 |
 | Dependencies | `package.json`, lockfile, `.github`, `Dockerfile` unchanged: zero runtime dependencies |
 | Stray processes | none at close |
-| Uncommitted at close | `public/app.js`, `server/db.js`, `server/server.js` (Q1 to Q3, BUG-7), new `test/quiz-settings.test.js`, `test/url-validation.test.js`, new e2e files, and docs. These are not in the `6c38fc3` snapshot the tech lead reviewed; the tech lead must re-review the delta before the PR |
-| Open before the PR | Sprint 3 PR and CI run (all 4 jobs, `docker` for LMS-42 AC5); Sprint 2 CI conditions (G0); the CHANGELOG/README final pass for Q1 to Q3 |
+| Commits after the first close | `02c43a4` (Q1 to Q3, BUG-7, QA e2e files, close docs), `8bd882f` (release 1.3.0), `0c43327` (CI failure annotations), `6dc487d` (BUG-8, `.table-wrap`, stacks in e2e page errors). The Q1 to Q3 delta was reviewed by the tech lead in delta reviews 1 and 2 (0 Blocker, 0 Major) |
+| Open before the PR | Sprint 3 PR and its PR-event CI run (all 4 jobs green already on a branch push at `6dc487d`; `docker` for LMS-42 AC5); Sprint 2 CI conditions (G0); CHANGELOG/README final pass for Q1 to Q3 and BUG-8 |
 
 ### Stakeholder decisions log
 | Date | Decision |

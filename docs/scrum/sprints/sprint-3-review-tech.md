@@ -121,3 +121,42 @@ All mutations are caught; the tests are meaningful.
 - i3. Legacy stored unsafe URLs are left in the database (PUT keeps them if the field is absent); the UI neutralises them. A one-off cleanup is optional.
 - i4. The certificate page now makes one extra `GET /api/me` when a token is stored but `state.user` is not loaded, to decide whether to show the back link. Public page stays public on 401.
 - i5. The delta's CSS adds one `#root > #view:has(> .certificate)` rule (fine, modern browsers only).
+
+---
+
+# Delta review 2 (BUG-8): 8bd882f..6dc487d (HEAD), plus CI-1 (0c43327)
+
+Reviewed on `git archive HEAD` (6dc487d) in the scratchpad. Scope: router render-id guards, `.table-wrap`, e2e helpers and the new race test, CI-1 annotation script.
+
+## Verdict
+Blocker 0, Major 0, **Minor 1, Info 5**. No open Blocker or Major. **Definition of Done #3 is met for this delta.**
+
+## Test evidence
+- `npm test` x2: `# tests 315 # pass 315 # fail 0 # cancelled 0 # skipped 0` both runs (includes the new CI-1 config test).
+- `npm run e2e` x2: `# tests 132 # pass 132 # fail 0 # cancelled 0 # skipped 0` both runs.
+
+## (1) public/app.js render-id mechanism
+`renderId++` and `alive = viewToken()` at the top of `router()` (app.js ~117-120); each route handler captures its own `alive` as its first statement, which runs synchronously from `r.fn(...)`, so it holds the id of its own render.
+- **No legitimate update is suppressed.** In `onCourseProgress` only the course bar and percentage are guarded; the "Course complete" toast stays outside the guard (comment: "toasts live outside the view"), so the toast still appears after the learner navigates away. The `just_completed` handling still sets `completed = true` and still toasts; only DOM writes to the old page are skipped. Resume position (`loadedmetadata`) is guarded but that view is gone by then. Quiz submit: `showResult` only when `alive()`; the attempt is already graded server-side, so nothing is lost. `doneBtn` now catches API errors with a toast (previously an unhandled rejection).
+- **Final watch-time beacon is preserved.** The cleanup order is: `clearInterval`, remove `pagehide`, `if (!v.paused || pending) beat(true)`, then remove `pause`/`ended` listeners, then `v.pause()`. The keepalive fetch is sent before the listeners go, and the removal only stops the extra non-beacon `beat()` that `v.pause()` used to trigger on a view being torn down. Leaving mid-pause loses nothing: the `pause` event already flushed `pending`, and `pending` is restored on a failed request and re-flushed by `|| pending`.
+- **Router.** A stale `router()` skips scroll and focus-to-h1 (`if (!alive()) return`, app.js ~145) and no longer paints its error over a newer page. A handler that calls `router()` itself (admin actions) makes the outer call stale; the inner call does the scroll/focus, so the focus logic still runs once. The staff route guard runs before `renderId` matters (redirects via `go()` return early).
+- **Leaks.** `state.cleanup` is still spliced on every `router()`; `takeQuiz` pushes its timer clear there. `takeQuiz` now scopes `$('#quizForm', view)`, `#quizProgress` and `#timer` to its own view, and the Start click now catches errors (`takeQuiz(...).catch(toast)`).
+- **m-b1 (Minor).** `router()` does not re-check `alive()` after `await api('/api/me')` (app.js ~133-134, first load or expired session). If a second render starts during that await, the first one still runs its handler, and the handler's `viewToken()` captures the newer id, so `alive()` reads true for a stale render. Narrow window (first load only) and pre-existing, but it defeats the guard in exactly that case. Fix (frontend-developer, small): after the `/api/me` await add `if (!alive()) return;`.
+
+## (2) `.table-wrap { position: relative }` (styles.css:248)
+Only `.sr-only` (position:absolute, clipped to 1px) descends from tables; the other positioned elements (`.sidebar` sticky, `.toasts`/`.notif-panel` fixed, `.bell-count`) are outside `.table-wrap`. The Locked badge is a plain `title=` attribute (app.js:1311), not an absolutely positioned tooltip. `position: relative` with `z-index: auto` creates no stacking context. No side effect found (Info).
+
+## (3) test/e2e/helpers.cjs
+- `describePageError`: uses `split(origin).join('')` (no regex built from input), keeps at most 4 frames, strips control characters, caps at 600 characters. Safe.
+- `throttleCpu`: `Number(process.env.E2E_CPU_THROTTLE || 0)`, only acts when `> 1`, so it is off by default. A CDP session is opened only when enabled.
+- **Mutation check** (scratchpad copy): `node --test --test-concurrency=1 --test-name-pattern="CI-2" test/e2e/path-certificates.e2e.cjs` gives `# pass 1 # fail 0` on HEAD; with the `onCourseProgress` guard removed it gives `# pass 0` and the captured error `pageerror: Cannot set properties of null (setting 'innerHTML') @ onCourseProgress (/app.js:562:33) < doneBtn.onclick (/app.js:571:50)`. The test fails without the fix and the new stack capture names the exact line. The route gate (`route.fetch()` then `await gate`) makes the race deterministic rather than CPU-dependent.
+
+## (4) CI-1 annotation script
+- Injection probe (`inj.log` with test names and error text containing `::set-output`, `::add-mask::`, `::stop-commands::`, `%0A`, `%0D`): every command printed starts with `::error`/`::notice`; a leading `::` inside the data is stripped per line, `%` becomes `%25` (so a literal `%0A` cannot become a newline), CR/LF are escaped, and `:` and `,` are escaped in titles. The inner `::add-mask::secret` came out as plain `add-mask::secret` inside one line. Safe.
+- The script always exits 0 (also with a missing log: prints `::error title=e2e failed%2C no failing test parsed::(e2e-output.log is empty or missing)`). Its shell commands are static strings.
+- `ci.yml`: the new step has `if: failure()` only, comes after the e2e step, which still runs `npm run e2e 2>&1 | tee e2e-output.log` under `pipefail`. `test/ci-config.test.js` asserts there is no `continue-on-error` or `|| true` in the e2e job, so the job still fails. 
+- Info: the step also runs when an earlier setup step failed; the missing-log path covers that.
+
+## Findings summary
+- **Minor m-b1** (above): missing `alive()` re-check after the `/api/me` await in `router()`. Owner: frontend-developer.
+- Info: `.table-wrap` has no side effects; the toast stays outside the guard by design; the beacon response is not processed so a completion that happens in the final beacon shows no toast (pre-existing); `E2E_CPU_THROTTLE` is available for slow-runner reproduction; the CI step is safe on missing logs.

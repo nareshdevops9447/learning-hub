@@ -236,6 +236,20 @@ Details are in `CHANGELOG.md` (1.1.0, Known issues).
 Job logs (`/actions/jobs/<id>/logs`) need an authenticated token. Without one, use the job's step conclusions and
 `/check-runs/<job_id>/annotations`.
 
+**Reading an e2e failure without log access.** When the `e2e` job fails, the step "e2e failure summary (annotations)"
+(`.github/scripts/e2e-failure-summary.mjs`, runs only on failure) writes one `error` annotation per failing test (up to
+10: name, location, first lines of error, expected and actual), a notice with the TAP totals (tests, pass, fail,
+cancelled, skipped, todo) and notices with runner facts (node, npm, uname, nproc, memory, font count, `fc-match`,
+timezone, locale, Playwright version). The same text goes to the run's step summary. Unauthenticated:
+
+```sh
+curl -s https://api.github.com/repos/<owner>/<repo>/actions/runs/<run_id>/jobs      # find the e2e job id
+curl -s https://api.github.com/repos/<owner>/<repo>/check-runs/<job_id>/annotations # failing tests + runner facts
+```
+
+The full log is the `e2e-output` artifact (needs a login; kept 7 days). To reproduce a slow-runner failure locally use
+`E2E_CPU_THROTTLE=4 npm run e2e` (opt-in; slows each page's CPU 4 times).
+
 Playwright is pinned to `1.63.0` in `devDependencies` (ADR-0001). Bump the pin and
 the dev-sandbox global install together.
 

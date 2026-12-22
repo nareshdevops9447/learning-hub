@@ -19,6 +19,8 @@ Product Owner acceptance (2026-12-22): **all Sprint 3 stories are accepted:** LM
 - **New 400 messages:** `Role must be learner, instructor, manager or admin` (LMS-25), `Questions per attempt must be between 1 and N (or 0 for all)`, `Answers must be lists of option numbers` (BUG-6), and the path messages listed in the README.
 - **Tests:** `npm test` 191 to 315 (new files `user-validation`, `reset-links`, `quiz-draw`, `quiz-draw.unit`, `quiz-settings`, `url-validation`, `seed-hosts`, `paths`, `path-certificates`); `npm run e2e` 62 to 131 (new `account-security`, `no-length-badge`, `question-bank`, `learning-paths`, `path-certificates`, `xss-sinks`, `no-external-hosts`). The e2e harness now fails any test that reaches an unstubbed non-local host.
 
+- **CI e2e annotations** (CI-1, CI-2): when the `e2e` job fails it now emits public annotations (failing test names with the first lines of their errors, the TAP totals and runner facts; log text is encoded so it cannot inject workflow commands) and appends them to the step summary, so a failure can be read without log access. Harness page-error messages include a short stack. The e2e suite has an opt-in `E2E_CPU_THROTTLE=<n>` (n > 1) that slows every page's CPU n times, to reproduce slow-runner failures locally.
+
 ### Changed
 - **Admin password change cancels the user's unused reset links** (LMS-18), in the same transaction as the password change, lock clear and session revocation.
 - **Admin-created accounts need a password of at least 6 characters** (LMS-17) and a valid role (LMS-25). Whitespace-only passwords are rejected on register, reset, `POST /api/users` and `PUT /api/users/:id` (LMS-19); passwords are never trimmed and length counts UTF-16 code units. **Non-string passwords are now 400** on register and reset (before, they were converted). `PUT /api/users/:id` ignores `email`. Validation order is fixed and documented in the README.
@@ -29,6 +31,8 @@ Product Owner acceptance (2026-12-22): **all Sprint 3 stories are accepted:** LM
 - **Server-side validation of quiz settings and URLs** (Sprint 3 review): `POST /api/modules/:id/quizzes` and `PUT /api/quizzes/:id` now validate every setting, and lesson and course routes validate URLs. Exact 400 messages are in the README; nothing is saved on a 400.
 
 ### Fixed
+- **BUG-8:** a late response (for example "Mark as complete") could write into a page the learner had already left and throw `Cannot set properties of null (setting 'innerHTML')`. `router()` now hands out render ids, so stale async work skips its DOM writes (16 places guarded). Found by the GitHub e2e job, reproduced deterministically, with a regression test.
+- The learning-path page no longer scrolls sideways at 320 and 375 px (screen-reader-only cells inside table wrappers; `.table-wrap` is `position: relative`).
 - **Quiz `position` is validated on update:** `PUT /api/quizzes/:id` returns 400 `Position must be a whole number from 0 to 100000` for any other value (`POST` ignores `position`). Found by the tech-lead delta review.
 - **BUG-6:** `POST /api/attempts/:id/submit` returned 500 when an answer was not a list of integers; it returns 400 and keeps the attempt open.
 
@@ -51,6 +55,8 @@ Product Owner acceptance (2026-12-22): **all Sprint 3 stories are accepted:** LM
 - Backup and restore are unchanged and include the new tables.
 
 ### Known issues and not delivered
+- **Tech-lead delta review 2 left 1 Minor:** `router()` does not re-check the render id after `await api('/api/me')` on first load or with an expired session (pre-existing; tracked for Sprint 4).
+- **Unhandled rejections in the course builder:** several buttons (delete course, module and lesson, add module, enrol) have no `catch` on their `await`, so a failed request is an unhandled rejection with no message to the user (Sprint 4 candidate).
 - **Evidence:** the tech-lead delta review of the review-driven hardening found 0 Blocker and 0 Major findings, and its 8 mutation checks were all caught by the tests; its findings n1 and n2 are fixed.
 - **Sprint 2 CI evidence is still pending:** the pull-request runs that confirm LMS-12 (Dependabot), LMS-14 (Playwright retry) and LMS-15 (action versions) have not been seen yet; the stakeholder opens the Sprint 2 PR.
 - **Sprint 4 groundwork is design only; nothing is implemented:** [ADR-0006](docs/adr/0006-video-provider-architecture.md) (video providers), [ADR-0008](docs/adr/0008-token-isolation-and-cookie-auth.md) (cookie auth) and [ADR-0009](docs/adr/0009-security-headers.md) (security headers) are Proposed (ADR-0006 partially accepted, with no Google-contacting code until the compliance gates are signed off). Auth tokens still live in `localStorage` and the server sends no security headers.

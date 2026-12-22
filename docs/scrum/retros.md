@@ -92,7 +92,7 @@
 | 11 | **Sprint 3 planning inputs:** the stakeholder answers the four ADR-0004 questions (privacy and third-party scripts, terms and Vimeo-first, duration source of truth, vendor-side failures) and the PO list of 5 decisions the stakeholder may overrule; then LMS-4a/4b can move to Ready. | stakeholder, product-owner | Sprint 3 planning |
 
 ## Sprint 3: iteration 3 (2026-12-22)
-**Outcome:** **20 of 20 committed points accepted** (LMS-18, 17, 25, 22, 6, 5a, 5b) plus the stretch LMS-19 (1): planned scope **21**. LMS-42 (2) was brought forward from Sprint 4 and is reported separately. About 7 to 7.5 points of unplanned security hardening (Q1 quiz-settings validation, Q2 XSS-sink audit, Q3 server URL validation) were absorbed, so the real effort was about 30 points against a capacity of 20. `npm test` 312/312 (x3); `npm run e2e` about 129 tests at the last QA run. Tech review (snapshot `6c38fc3`) 0 Blocker / 0 Major; UX 0 Blocker / 0 Major. Details: `docs/scrum/sprints/sprint-3.md`.
+**Outcome:** **20 of 20 committed points accepted** (LMS-18, 17, 25, 22, 6, 5a, 5b) plus the stretch LMS-19 (1): planned scope **21**. LMS-42 (2) was brought forward from Sprint 4 and is reported separately. About 7 to 7.5 points of unplanned security hardening (Q1 quiz-settings validation, Q2 XSS-sink audit, Q3 server URL validation) were absorbed, so the real effort was about 30 points against a capacity of 20. `npm test` 315/315 (x3) and `npm run e2e` 132 green at `6dc487d`, after CI failed on the last day on a real app race (BUG-8, see below). Tech review (snapshot `6c38fc3`) 0 Blocker / 0 Major; UX 0 Blocker / 0 Major. Details: `docs/scrum/sprints/sprint-3.md`.
 
 ### Sprint 2 action items: status (evidence in `sprint-3.md`)
 | # | Action item | Status |
@@ -103,7 +103,7 @@
 | 4 | Stand-up after every group and after any resume | **Not applied.** The board stayed at the Day-1 stand-up until close, through two usage-limit stops. |
 | 5 | PO accepts each story as it passes QA | **Applied.** Three acceptance rounds; the first came after the account-security stories, not at the end. |
 | 6 | Verify relay messages in the artefact | **Partly.** The PO found the QA verdicts were not in the repo; QA wrote `docs/qa/sprint-3-verdicts.md`. |
-| 7 | Orchestrator re-runs `npm test` x3 and e2e before trusting "green" | **Applied.** It found a deliberate TODO test that looked like an unaccounted result. |
+| 7 | Orchestrator re-runs `npm test` x3 and e2e before trusting "green" | **Applied, with a gap.** The re-runs found the deliberate TODO test, but they ran on a working tree where the new e2e files were untracked, so CI first ran them on the last day and failed (BUG-8). |
 | 8 | Mutation checks only in scratchpad copies | **Applied** (QA and the tech review both used scratchpad copies). |
 | 9 | UX review per UI task as it lands | **Applied.** Majors M1 (T9) and M2/M3 (T15) were found and fixed before acceptance. |
 | 10 | Re-estimate mid-sprint bugs; record interruptions | **Partly.** The PO re-estimated in the backlog, but the board's Scope changes and Interruptions logs were empty until close. |
@@ -128,6 +128,7 @@
 - **A wrong test looked like a flake.** QA found the first-word name rule; the time spent assuming non-determinism was wasted.
 - **The e2e suite grew to about 130 tests** (from 62), run serially at `--test-concurrency=1`. Runtime is now a cost of every re-run.
 - **Two usage-limit stops** interrupted agents. They resumed from saved work, but the board did not record where each agent was.
+- **The new e2e files were untracked for most of the sprint, so CI first ran them on the last day.** The `e2e` job failed on `02c43a4` and `8bd882f` (130 of 131). A fresh clone passed 131/131 locally, so it looked environment-specific. Job logs need auth, so devops added a failure-only step emitting public `::error`/`::notice` annotations; the first annotation run named the test (path-certificates AC1/AC6, `Cannot set properties of null (setting 'innerHTML')`). QA reproduced it deterministically (a delayed response against a navigation) with the stack (`onCourseProgress`, `app.js:553`). It was a **real app race**, not a test flaw: a late response wrote into a view the user had left. Fixed with router render ids (BUG-8, 16 guarded places) and a deterministic regression test; tech-lead delta review 2 found 0 Blocker/Major; CI green on all 4 jobs at `6dc487d`, also under 4x CPU throttle. QA's DejaVu-only font stress run also exposed a 1 to 4 px overflow (sr-only cells in tables), fixed with `.table-wrap { position: relative }`. Lesson: untracked tests are unverified tests, and local "green" on a working tree is not CI.
 - **External CI evidence is still outstanding** for Sprint 2 (and now Sprint 3), because the environment cannot open a PR.
 
 ### Action items (for Sprint 4)
@@ -145,6 +146,12 @@
 | 10 | **Write QA verdicts into the repo as each story passes** (`docs/qa/sprint-<N>-verdicts.md`), and have the PO cite them. | qa-engineer, product-owner | Sprint 4 |
 | 11 | **E2E runtime:** measure the suite (about 130 tests, serial), then parallelise by file with separate temp DBs and ports (or shard in CI), keeping the orphan-server watchdog. Report the runtime in each verdict. | qa-engineer, devops-engineer | Sprint 4 |
 | 12 | **Check a "flake" for a wrong test first:** before calling a failure non-deterministic, QA states the rule the test assumes and checks it against the code and spec. Add to the QA checklist. | qa-engineer | Sprint 4 |
+| 13 | **Commit tests with the story, or at least push daily,** so CI runs them early. An untracked test file is an unverified test. | all agents; qa-engineer (commits e2e files with the verdict) | Sprint 4, every story |
+| 14 | **Check `git status` for untracked test files at every stand-up and group end,** and before the orchestrator accepts a "green". | orchestrator, scrum-master | Sprint 4, every group |
+| 15 | **Keep the failure-annotation CI step and the stack-in-page-errors e2e helper as standard tooling** (document them in `docs/ops/runbook.md` or `docs/qa/`). | devops-engineer, qa-engineer | Sprint 4 |
+| 16 | **Add an opt-in throttled e2e run (`E2E_CPU_THROTTLE`) to the CI matrix or a nightly job,** so timing races like BUG-8 show up before the last day. | devops-engineer, qa-engineer | Sprint 4 |
+| 17 | **Async DOM writes go through the render-id / `alive()` pattern.** Write a short frontend guideline and add it to the static guard idea (action item 6): a check that async view code uses `alive()` before touching the DOM. | tech-lead (guideline), frontend-developer, qa-engineer (guard) | Sprint 4 |
+| 18 | **Run the e2e suite on a fresh clone before declaring "green locally"** (`git clone` into the scratchpad, `npm ci`, run). It is cheap and, here, narrowed the diagnosis. | qa-engineer, orchestrator | Sprint 4, before each PR |
 
 ### Sprint 4 inputs
 - **Stakeholder decisions D1 to D7 (2026-12-22):** bulk video-link import, no YouTube Data API; a data-protection-owner review before any external embed; consent-controlled embed with no Google request before consent; a passed assessment for courses with third-party video; investigate HttpOnly/Secure/SameSite cookies; approve security headers; no Google-contacting code until all gates are signed.

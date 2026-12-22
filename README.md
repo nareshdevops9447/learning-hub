@@ -196,6 +196,8 @@ The e2e harness (`test/e2e/helpers.cjs`) starts one server per spec file on a fr
 servers: the server child watches its stdin pipe and exits when the test process dies (even by SIGKILL), and the test
 process kills its servers on exit and on SIGINT/SIGTERM/SIGHUP.
 
+The e2e harness has an opt-in `E2E_CPU_THROTTLE=<n>` (n > 1, for example `E2E_CPU_THROTTLE=4 npm run e2e`) that slows every page's CPU n times through the browser's DevTools protocol, to reproduce failures that only show on slow CI runners. It is off by default.
+
 ### CI
 
 `.github/workflows/ci.yml` runs on every push and pull request:
@@ -206,6 +208,7 @@ process kills its servers on exit and on SIGINT/SIGTERM/SIGHUP.
 | `e2e` | `npm ci` (installs exactly the locked tree), caches the Playwright browsers by OS and Playwright version, installs Chromium through the retry script (full install on a cache miss, OS dependencies only on a hit), then `npm run e2e` on Node 22; uploads the run output on failure. |
 | `docker` | `docker compose build` and `up --wait`, checks `/api/health`, registers a user and uploads a file (logging in as the seeded `admin@lms.local`), then `down` / `up` and checks both persisted in the volumes. |
 
+- **Failure annotations:** job logs need a GitHub login, so when the `e2e` job fails a step (`.github/scripts/e2e-failure-summary.mjs`, only on failure) turns `e2e-output.log` into public annotations (up to 10 failing tests, the TAP totals, runner facts such as Node, CPU, fonts and Playwright versions) and appends them to the step summary. Log text is encoded, never evaluated. The e2e step itself still fails the job. How to read them without log access: [runbook section 9](docs/ops/runbook.md#9-ci).
 - **Lockfile and `npm ci`:** `package-lock.json` is committed. Use `npm ci` in CI and for clean installs; it fails if the lockfile and `package.json` disagree. Keep the two `version` fields in `package.json` and the lockfile root (`packages[""]`) equal when you release.
 - **Retry and cache** (LMS-14): both Playwright install steps run through `.github/scripts/ci-retry.sh`, which tries up to 3 times, 15 s apart, and fails with `exit 1` after the third failure. Usage: `bash .github/scripts/ci-retry.sh <command> [args...]`. The browser cache key is `<OS>-playwright-<pinned version>`, so bumping the pin downloads fresh browsers.
 - **Dependabot** (LMS-12): `.github/dependabot.yml` proposes weekly updates for the Docker base image (Node major bumps are ignored), npm and GitHub Actions. GitHub reads it from the default branch, so it starts once merged to `main`. `pull_request` is unfiltered so those PRs run every job.
