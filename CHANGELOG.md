@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.3.0] - 2026-12-22 (Sprint 3)
 
-Sprint 3 (features and account security) on branch `sprint-3`. Test counts at the snapshot: `npm test` 315 and `npm run e2e` 131 passing (0 failed, 0 todo).
+Sprint 3 (features and account security) on branch `sprint-3`. Test counts at the snapshot: `npm test` 315 and `npm run e2e` 132 passing (0 failed, 0 todo).
 Product Owner acceptance (2026-12-22): **all Sprint 3 stories are accepted:** LMS-18, LMS-17, LMS-25, LMS-19, LMS-22, LMS-6, LMS-5a and LMS-5b, plus LMS-42 (brought forward). **BUG-6 is closed.**
 
 ### Added
@@ -17,7 +17,7 @@ Product Owner acceptance (2026-12-22): **all Sprint 3 stories are accepted:** LM
 - **Question bank** (LMS-6): `quizzes.draw_count` ("Questions per attempt", 0 = all) and `quiz_attempts.question_ids`. The draw is stored when the attempt starts, so resuming shows the same questions; only drawn questions are graded and reviewed. `GET /api/quizzes/:id` adds `draw_count`, `questions_per_attempt` and `open_attempt`.
 - **"No length set" badge** (LMS-22, accepted): the course builder marks video lessons without a duration, with a **Set length** button and a summary.
 - **New 400 messages:** `Role must be learner, instructor, manager or admin` (LMS-25), `Questions per attempt must be between 1 and N (or 0 for all)`, `Answers must be lists of option numbers` (BUG-6), and the path messages listed in the README.
-- **Tests:** `npm test` 191 to 315 (new files `user-validation`, `reset-links`, `quiz-draw`, `quiz-draw.unit`, `quiz-settings`, `url-validation`, `seed-hosts`, `paths`, `path-certificates`); `npm run e2e` 62 to 131 (new `account-security`, `no-length-badge`, `question-bank`, `learning-paths`, `path-certificates`, `xss-sinks`, `no-external-hosts`). The e2e harness now fails any test that reaches an unstubbed non-local host.
+- **Tests:** `npm test` 191 to 315 (new files `user-validation`, `reset-links`, `quiz-draw`, `quiz-draw.unit`, `quiz-settings`, `url-validation`, `seed-hosts`, `paths`, `path-certificates`); `npm run e2e` 62 to 132 (new `account-security`, `no-length-badge`, `question-bank`, `learning-paths`, `path-certificates`, `xss-sinks`, `no-external-hosts`). The e2e harness now fails any test that reaches an unstubbed non-local host.
 
 - **CI e2e annotations** (CI-1, CI-2): when the `e2e` job fails it now emits public annotations (failing test names with the first lines of their errors, the TAP totals and runner facts; log text is encoded so it cannot inject workflow commands) and appends them to the step summary, so a failure can be read without log access. Harness page-error messages include a short stack. The e2e suite has an opt-in `E2E_CPU_THROTTLE=<n>` (n > 1) that slows every page's CPU n times, to reproduce slow-runner failures locally.
 

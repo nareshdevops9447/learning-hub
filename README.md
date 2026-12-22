@@ -6,7 +6,7 @@ Zero runtime dependencies: Node.js ≥ 22.13 (built-in `node:http` + `node:sqlit
 ```bash
 npm start          # http://localhost:3000  (creates data.db with demo data on first run)
 npm test           # API tests, 315 tests (node:test, no install needed)
-npm run e2e        # Playwright browser journeys, 131 tests (see "Testing"; needs Playwright + Chromium)
+npm run e2e        # Playwright browser journeys, 132 tests (see "Testing"; needs Playwright + Chromium)
 npm run reset      # wipe the database and reseed
 ```
 
@@ -412,7 +412,7 @@ public/                  demo/ (four self-hosted clips), index.html, app.js (has
 test/*.test.js           npm test (315): api (locking, anti-skip, grading, certificates, permissions), appraisals,
                          auth (lockout, reset links), health, notifications, users (LMS-9/10), enrollments
                          (LMS-11, BUG-3), sql-scope (LMS-8), video-integrity (LMS-16/20), ci-config (workflow guards)
-test/e2e/                npm run e2e (131): helpers.cjs (shared Playwright harness), *.e2e.cjs specs
+test/e2e/                npm run e2e (132): helpers.cjs (shared Playwright harness), *.e2e.cjs specs
                          (journeys, auth, notifications, validation, video-integrity), fixtures/sample.mp4
 scripts/                 backup.sh, restore.sh (also shipped in the Docker image)
 Dockerfile, docker-compose.yml, .dockerignore
