@@ -216,3 +216,26 @@ input[aria-invalid="true"]:focus-visible, select[aria-invalid="true"]:focus-visi
 @media (max-width: 480px) {
   .module .item .path-bar { width: 64px; min-width: 64px; }
 }
+
+/* LMS-5b: path certificate course list; tighter certificate at phone width */
+.cert-courses { list-style: disc; display: flex; flex-wrap: wrap; justify-content: center; gap: .2rem 1.6rem; margin: 0 auto 1rem; padding: 0 0 0 1rem; max-width: 36rem; }
+@media (max-width: 480px) {
+  .certificate { padding: 1.5rem 1rem; overflow-wrap: anywhere; }
+  .certificate h1 { font-size: 1.7rem; }
+  .certificate .name { display: inline; padding: 0 .3rem .2rem; font-size: 1.6rem; overflow-wrap: anywhere; }
+}
+
+/* LMS-6 (UX S3 T15): Add-question option group; review word badges wrap at 375px */
+.nq-opts { border: 0; margin: 0 0 .6rem; padding: 0; min-width: 0; }
+.nq-opts > legend { font-size: .85rem; font-weight: 600; margin-bottom: .25rem; padding: 0; }
+.question .option { flex-wrap: wrap; }
+.question .option .opt-text { flex: 1; min-width: 0; }
+/* Sprint 3 UX review T21 (LMS-5a) m-fix: at 375px course titles in path rows broke mid-word ("Communicatio|n") because the
+   buttons / progress bar left the title ~100px. Give the title the room instead: builder rows put the buttons on their own line,
+   and the path page drops the duplicate mini bar (the row already says "14% complete" and has a status badge). */
+@media (max-width: 480px) {
+  .path-courses .item { flex-wrap: wrap; row-gap: .35rem; }
+  .path-courses .item-text { flex: 1 1 100%; }
+  .path-courses .pf-btns { margin-left: auto; }
+  .module a.item .path-bar { display: none; }
+}

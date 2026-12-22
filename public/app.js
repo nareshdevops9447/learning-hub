@@ -124,6 +124,12 @@ async function router() {
   try { await r.fn(view, ...params); }
   catch (e) { view.innerHTML = `<div class="alert bad">${esc(e.message)}</div>`; }
   window.scrollTo(0, 0);
+  // UX S3 T21 m2 (also T6 m2, T9 m1): a re-render removes the focused element, so focus would drop to <body>.
+  // Move it to the new page's h1 unless the handler already placed focus; handlers that focus after `await router()` still win.
+  if (!document.activeElement || document.activeElement === document.body) {
+    const h1 = $('#view h1');
+    if (h1) { if (!h1.hasAttribute('tabindex')) h1.setAttribute('tabindex', '-1'); h1.focus({ preventScroll: true }); }
+  }
 }
 window.addEventListener('hashchange', router);
 
@@ -648,9 +654,9 @@ async function takeQuiz(view, quiz) {
     <div class="row"><h1 style="flex:1" tabindex="-1">${esc(quiz.title)}</h1>${a.deadline ? '<span class="badge warn timer" id="timer"></span>' : ''}</div>
     <form id="quizForm">
       <p class="muted small" id="quizProgress">0 of ${k} answered</p>
-      ${a.questions.map((qq, i) => `<div class="card question"><fieldset class="qset">
-        <legend class="muted small">Question ${i + 1} of ${k}</legend>
-        <h3>${esc(qq.text)} <span class="muted small">(${qq.points} pt${qq.points > 1 ? 's' : ''}${qq.type === 'multiple' ? ', select all that apply' : ''})</span></h3>
+      ${a.questions.map((qq, i) => `<div class="card question"><fieldset class="qset" aria-labelledby="qL${i} qT${i}">
+        <legend class="muted small" id="qL${i}">Question ${i + 1} of ${k}</legend>
+        <h3 id="qT${i}">${esc(qq.text)} <span class="muted small">(${qq.points} pt${qq.points > 1 ? 's' : ''}${qq.type === 'multiple' ? ', select all that apply' : ''})</span></h3>
         ${qq.options.map((o, oi) => `<label class="option"><input type="${qq.type === 'multiple' ? 'checkbox' : 'radio'}" name="q${qq.id}" value="${oi}"> ${esc(o)}</label>`).join('')}
       </fieldset></div>`).join('')}
       <button class="btn primary">Submit answers</button>
@@ -696,7 +702,9 @@ function showResult(view, quiz, r) {
     ${r.review.map((q, i) => `<div class="card question"><h3><span aria-hidden="true">${q.ok ? '✅' : '❌'}</span><span class="sr-only">${q.ok ? 'Correct.' : 'Incorrect.'}</span> ${i + 1}. ${esc(q.text)}</h3>
       ${q.options.map((o, oi) => {
         const isC = q.correct.includes(oi), isG = q.given.includes(oi);
-        return `<div class="option ${r.passed && isC ? 'correct' : ''} ${isG && !isC ? 'wrong' : ''} ${isG && isC ? 'correct' : ''}">${isG ? '●' : '○'} ${esc(o)}</div>`;
+        // UX S3 T15 M3: say in words which option is correct (only after a pass, as before) and which one the learner chose.
+        return `<div class="option ${r.passed && isC ? 'correct' : ''} ${isG && !isC ? 'wrong' : ''} ${isG && isC ? 'correct' : ''}"><span aria-hidden="true">${isG ? '●' : '○'}</span> <span class="opt-text">${esc(o)}</span>`
+          + `${isG ? ' <span class="badge">Your answer</span>' : ''}${r.passed && isC ? ' <span class="badge ok">Correct answer</span>' : ''}</div>`;
       }).join('')}
       ${r.passed && q.explanation ? `<p class="small muted">${esc(q.explanation)}</p>` : ''}</div>`).join('')}
     ${!r.passed ? '<p class="small muted">Correct answers are revealed once you pass.</p>' : ''}
@@ -732,7 +740,7 @@ on('/paths', async (view) => {
     ${mine.length ? `<div class="grid">${details.map(p => { const s = pathLive(p); return `<a class="card" href="#/path/${p.id}" style="color:inherit">
       <h3>${esc(p.title)}</h3>${progressBar(p.progress || 0)}
       <div class="small muted" style="margin-top:.4rem">${p.progress || 0}% · ${s.done} of ${plural(s.n, 'course', 'courses')} complete</div>
-      ${p.completed ? `<div style="margin-top:.4rem"><span class="badge ok">Completed</span>${p.certificate_code ? ' <span class="small">View certificate</span>' : ''}</div>` : ''}</a>`; }).join('')}</div>`
+      ${p.completed ? `<div style="margin-top:.4rem"><span class="badge ok">Completed</span>${p.certificate_code ? ' <span class="small">Certificate ready</span>' : ''}</div>` : ''}</a>`; }).join('')}</div>`
     : '<p class="muted">No learning paths assigned to you yet. Your manager or L&amp;D team assigns paths.</p>'}`;
 });
 
@@ -788,7 +796,8 @@ on('/path/:id', async (view, id) => {
           ${s.live.map(c => { const ac = a.courses.find(x => x.course_id === c.id) || { progress: 0 }; const pc = ac.progress || 0;
             return `<td><span class="cell ${ac.completed_at ? 'done' : pc ? 'part' : ''}" title="${esc(c.title)}: ${pc}%"><span aria-hidden="true">${ac.completed_at ? '✓' : pc ? '•' : ''}</span><span class="sr-only">${esc(c.title)}: ${pc}%</span></span></td>`; }).join('')}
           <td class="small">${a.due_date ? esc(fmtDueDate(a.due_date)) : '—'}</td></tr>`).join('')
-          || `<tr><td colspan="${s.n + 3}" class="muted">No one has this path yet. Use Assign learners above.</td></tr>`}</tbody></table></div>` : ''}`;
+          || `<tr><td colspan="${s.n + 3}" class="muted">No one has this path yet. Use Assign learners above.</td></tr>`}</tbody></table></div>
+      ${s.n ? `<p class="small muted" id="paKey">${s.live.map((c, i) => `C${i + 1} = ${esc(c.title)}`).join(' · ')} · ✓ complete, • started</p>` : ''}` : ''}`;
   if (!team) return;
   // Assign (Sprint 2 pattern, with the inline "no learner" error from the UX spec instead of a toast).
   const sel = $('#paUsers'), due = $('#paDue'), hint = $('#paDueHint'), btn = $('#paBtn');
@@ -940,19 +949,35 @@ on('/admin/path/:id', async (view, id) => {
 // ---------------------------------------------------------------- certificates
 on('/certificates', async (view) => {
   const list = await api('/api/certificates');
+  // LMS-5b: path and course certificates in one list (the server puts path certificates first). Path rows use their
+  // stored title (snapshot), never the live path, so a renamed or deleted path still reads the same.
+  const isPath = (c) => c.kind === 'path';
   view.innerHTML = `<h1>Certificates</h1>
-    ${list.length ? `<div class="grid">${list.map(c => `<a class="card" href="#/certificate/${c.code}" style="color:inherit">
-      <div style="font-size:2rem">🏅</div><h3>${esc(c.course_title)}</h3><div class="muted small">Issued ${fmtDate(c.issued_at)} · ${c.code}</div></a>`).join('')}</div>`
-    : '<p class="muted">Complete a course to earn a certificate.</p>'}`;
+    ${list.length ? `<div class="grid">${list.map(c => `<a class="card" href="#/certificate/${encodeURIComponent(c.code)}" style="color:inherit">
+      <div style="font-size:2rem" aria-hidden="true">🏅</div>
+      ${isPath(c) ? '<span class="badge info">Learning path</span>' : '<span class="badge">Course</span>'}
+      <h3>${esc(isPath(c) ? c.path_title : c.course_title)}</h3><div class="muted small">Issued ${fmtDate(c.issued_at)} · ${esc(c.code)}</div></a>`).join('')}</div>`
+    : '<p class="muted">Complete a course or a learning path to earn a certificate.</p>'}`;
 });
 on('/certificate/:code', async (view, code) => {
-  const c = await api(`/api/certificates/verify/${code}`);
+  let c;
+  try { c = await api(`/api/certificates/verify/${encodeURIComponent(code)}`); }
+  catch (e) {
+    if (e.status !== 404) throw e;
+    view.innerHTML = `<h1>Certificate not found</h1><p class="muted">Check the code and try again.</p>`;
+    return;
+  }
+  const path = c.kind === 'path';
+  const courses = path && Array.isArray(c.courses) ? c.courses : [];
   view.innerHTML = `<div class="row no-print" style="margin-bottom:1rem"><a href="#/certificates">← Certificates</a><span class="spacer"></span><button class="btn" onclick="print()">Print / Save PDF</button></div>
     <div class="certificate">
       <div style="letter-spacing:.3em;font-size:.8rem">LEARNING HUB</div>
       <h1>Certificate of Completion</h1>
       <p>This certifies that</p><div class="name">${esc(c.name)}</div>
-      <p>has successfully completed the course</p><h2 style="font-size:1.5rem">${esc(c.course_title)}</h2>
+      ${path
+        ? `<p>has successfully completed the learning path</p><h2 style="font-size:1.5rem">${esc(c.path_title)}</h2>
+           ${courses.length ? `<p>which covers:</p><ul class="cert-courses">${courses.map(x => `<li>${esc(x.title)}</li>`).join('')}</ul>` : ''}`
+        : `<p>has successfully completed the course</p><h2 style="font-size:1.5rem">${esc(c.course_title)}</h2>`}
       <p>on ${fmtDate(c.issued_at)}</p>
       <p style="font-size:.8rem;margin-top:2rem">Verification code: <strong>${esc(c.code)}</strong> · verify at ${esc(location.origin)}/#/certificate/${esc(c.code)}</p>
     </div>`;
@@ -1558,11 +1583,11 @@ on('/admin/quiz/:id', async (view, id) => {
       ${qq.explanation ? `<p class="small muted">Explanation: ${esc(qq.explanation)}</p>` : ''}</div>`).join('')}
     <h2>Add question</h2>
     <form class="card" id="nq">
-      <div class="form-grid"><div class="field" style="grid-column:1/-1"><label>Question</label><input name="text" required></div>
-        <div class="field"><label>Type</label><select name="type"><option value="single">Single choice</option><option value="multiple">Multiple choice</option><option value="truefalse">True / False</option></select></div>
-        <div class="field"><label>Points</label><input name="points" type="number" min="1" value="1"></div></div>
+      <div class="form-grid"><div class="field" style="grid-column:1/-1"><label for="nqText">Question</label><input id="nqText" name="text" required></div>
+        <div class="field"><label for="nqType">Type</label><select id="nqType" name="type"><option value="single">Single choice</option><option value="multiple">Multiple choice</option><option value="truefalse">True / False</option></select></div>
+        <div class="field"><label for="nqPoints">Points</label><input id="nqPoints" name="points" type="number" min="1" value="1"></div></div>
       <div id="opts"></div>
-      <div class="field"><label>Explanation (shown after passing)</label><input name="explanation"></div>
+      <div class="field"><label for="nqExpl">Explanation (shown after passing)</label><input id="nqExpl" name="explanation"></div>
       <button class="btn primary">Add question</button></form>`;
   // LMS-6: Questions per attempt (0 = all), live pool-size hint, inline errors (UX spec docs/design/LMS-6-question-bank.md §2).
   const pool = q.questions.length, drawIn = $('#qsDraw'), drawHint = $('#qsDrawHint'), qsSave = $('#qsSave');
@@ -1609,9 +1634,10 @@ on('/admin/quiz/:id', async (view, id) => {
   const nq = $('#nq');
   const drawOpts = () => {
     const t = nq.type.value;
-    if (t === 'truefalse') { $('#opts').innerHTML = `<div class="field"><label>Correct answer</label><label class="check"><input type="radio" name="c" value="0" checked> True</label><label class="check"><input type="radio" name="c" value="1"> False</label></div>`; return; }
-    $('#opts').innerHTML = `<label>Options (tick the correct ${t === 'multiple' ? 'ones' : 'one'})</label>${[0, 1, 2, 3].map(i => `<div class="row field">
-      <input type="${t === 'multiple' ? 'checkbox' : 'radio'}" name="c" value="${i}" style="width:auto" ${i === 0 ? 'checked' : ''}><input name="opt${i}" placeholder="Option ${i + 1}${i > 1 ? ' (optional)' : ''}" style="flex:1"></div>`).join('')}`;
+    // UX S3 T15 M2: each option and each correct-answer marker has a name; the group is a fieldset with a legend.
+    if (t === 'truefalse') { $('#opts').innerHTML = `<fieldset class="nq-opts"><legend>Correct answer</legend><label class="check"><input type="radio" name="c" value="0" checked> True</label><label class="check"><input type="radio" name="c" value="1"> False</label></fieldset>`; return; }
+    $('#opts').innerHTML = `<fieldset class="nq-opts"><legend>Options (tick the correct ${t === 'multiple' ? 'ones' : 'one'})</legend>${[0, 1, 2, 3].map(i => `<div class="row field">
+      <input type="${t === 'multiple' ? 'checkbox' : 'radio'}" name="c" value="${i}" style="width:auto" aria-label="Option ${i + 1} is correct" ${i === 0 ? 'checked' : ''}><input name="opt${i}" aria-label="Option ${i + 1}${i > 1 ? ' (optional)' : ''}" placeholder="Option ${i + 1}${i > 1 ? ' (optional)' : ''}" style="flex:1"></div>`).join('')}</fieldset>`;
   };
   nq.type.onchange = drawOpts; drawOpts();
   nq.onsubmit = async (e) => {

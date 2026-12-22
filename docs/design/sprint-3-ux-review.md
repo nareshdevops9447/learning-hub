@@ -164,8 +164,8 @@ Task: T15 · Date: 2026-12-22 · Spec: `LMS-6-question-bank.md` · Code: commit 
 | Severity | Found | Fixed in this review (CSS) | Open |
 |---|---|---|---|
 | Blocker | 0 | 0 | 0 |
-| Major | 2 | 0 | 2 (**M2**, **M3**, both pre-existing, `public/app.js`) |
-| Minor | 1 | 0 | 1 (`public/app.js`) |
+| Major | 2 | 0 (M2, M3 fixed by frontend after the review) | 0 |
+| Minor | 1 | 0 (m1 fixed by frontend after the review) | 0 |
 | Accepted deviation | 2 | n/a | n/a |
 
 **Everything LMS-6 built matches the spec at 1280px and 375px in light and dark mode.** That covers the editor field and its hint states, the errors, the busy Save, the learner intro, resume with the started time and time left, the taking screen and the review of only the drawn set. Both Majors are older than this sprint, but they sit on screens this story changes:
@@ -220,7 +220,7 @@ All pass AA.
 
 ### Major
 
-#### M2 · OPEN (frontend, pre-existing) · The **Add question** form has no programmatic labels (WCAG 1.3.1, 4.1.2)
+#### M2 · Fixed (frontend) · The **Add question** form has no programmatic labels (WCAG 1.3.1, 4.1.2)
 On the same editor page, the form that builds the pool has `<label>Question</label><input name="text">` with no `for`/`id`, and the same for **Type**, **Points** and **Explanation**. The four option inputs have only placeholders ("Option 1"). The radios and checkboxes that mark the correct answer have **no name at all**, so a screen reader user cannot tell which option they're marking as correct. This is the same defect class as Sprint 2 M2 (the lesson form, now fixed). LMS-6 makes the pool the centre of the feature, so this form is now on the main path for instructors.
 **Fix:**
 - Add `for`/`id` pairs: `nqText`, `nqType`, `nqPoints`, `nqExpl`.
@@ -228,16 +228,103 @@ On the same editor page, the form that builds the pool has `<label>Question</lab
 - Each correct-marker: `aria-label="Option {i} is correct"`.
 - Wrap the options in `<fieldset><legend>Options (tick the correct one)</legend>`. The True/False radios already sit inside their labels.
 
-#### M3 · OPEN (frontend, pre-existing) · In the review, the correct answer is shown by colour alone (WCAG 1.4.1)
+#### M3 · Fixed (frontend) · In the review, the correct answer is shown by colour alone (WCAG 1.4.1)
 After a pass, the correct option of a question the learner got wrong or skipped is marked only by the green `.option.correct` border and background ("○ Right", `review-375-dark.png`, questions 3 and 4). A wrong choice is "●" plus red. The ● / ○ symbols show what was chosen, but nothing in text says which option is correct. The sr-only **Correct./Incorrect.** added in this story covers the question, not the option. LMS-6 AC9 puts this screen in scope.
 **Fix:** inside each option, add a visible word badge after the text: `<span class="badge ok">Correct answer</span>` on correct options (only when `r.passed`, as today), and `<span class="badge">Your answer</span>` on chosen options. Badge contrast is already AA (ok 4.85:1 light).
 
 ### Minor
 
-#### m1 · OPEN (frontend) · The question group's name doesn't include the question
+#### m1 · Fixed (frontend) · The question group's name doesn't include the question
 With the visible legend (D3), each `<fieldset>` is named "Question 1 of 4". The question text is in an `<h3>` inside the fieldset but outside the legend. Screen reader users who Tab between options hear "Question 1 of 4, group, Right, radio button 1 of 2" and never the question itself, unless they browse.
 **Fix:** move the question text into the legend and keep the look. Use `<legend><span class="muted small">Question 1 of 4</span><span class="q-text">{text} <span class="muted small">(1 pt)</span></span></legend>`, styled as today's `h3` (`display:block; font-weight:600`). Drop the separate `h3`, or keep it `aria-hidden`.
 
 ### Not checked here (QA)
 - Randomness of the draw: in each run the drawn set differed, for example q12–q15, then q17/q19/q20/q21. The 20-attempt rule (AC5) is a server test.
 - A time limit expiring while the learner is away: the code submits on resume with the existing "Time is up" toast. I did not wait the 10 minutes.
+
+---
+
+## T21 · LMS-5a: Learning paths: builder, assign, My paths, path page (frontend T20)
+
+Task: T21 · Date: 2026-12-22 · Spec: `LMS-5-learning-paths.md` (with the PO's 404 copy and the ADR-0007 error strings) · Code: commit `67fe874` (app.js committed)
+
+### Summary
+
+| Severity | Found | Fixed in this review (CSS) | Open |
+|---|---|---|---|
+| Blocker | 0 | 0 | 0 |
+| Major | 0 | 0 | 0 |
+| Minor | 4 | 1 (m1; m2–m4 fixed by frontend after the review) | 0 |
+| Accepted | 1 | n/a | n/a |
+
+**There are no open Blockers or Majors.** The builder can be operated fully from the keyboard: Move up, Move down and Remove buttons with names, focus that follows the moved item, and `#pfLive` announcements. Inline errors follow the house pattern, and draft courses are handled. The assign form, My paths with the Team paths tab, the path page, the certificate banner, the 404 copy and the role gate all match the spec at 1280px and 375px in light and dark mode. One small 375px layout issue was fixed in CSS (m1).
+
+### How this was tested
+- Temp-DB server on port 3977 with the cleanup trap.
+- Data: "New hire onboarding" with Workplace Safety Essentials, Effective Communication and a third course that was then unpublished (draft). It was assigned through the API to Leo and Lina (Maya's direct reports), due 2030-01-31. Leo completed one lesson. A one-course "Tiny path" was completed by Leo, so a path certificate exists. An "Unassigned path" covers the 404 check.
+- Each of the four width/theme runs also created a new path through the UI.
+- The server 400 is real: `page.route` rewrote `course_ids` to `[1, 1]` and the real server answered.
+- Screenshots: `/tmp/claude-0/-home-user-learning-hub/8744f387-ccb8-595e-b4d4-36adbba8bfd9/scratchpad/t21p/shots/`. Files ending in `-after` were taken after the CSS fix.
+
+### Spec conformance (all four of 1280/375 × light/dark)
+
+| Area | Check | Result |
+|---|---|---|
+| Builder | Labels: `pfTitle`, `pfDesc`, `pfAdd` (`for`/`id`); courses in a `fieldset`/`legend` "Courses in this path" | ✓ |
+| | Blank title → **Enter a title for the path.** (`aria-invalid`, `aria-describedby`, focus) | ✓ |
+| | No courses → **Add at least one course.** on `#pfAdd` (`aria-invalid`, `pfCoursesErr`, focus); cleared when a course is added | ✓ |
+| | Server 400 about courses → inline under the list, focus on `#pfAdd` ("A course can appear only once in a path") | ✓ |
+| | Add select offers only published courses that aren't in the path, alphabetical. After **Add**, focus stays on the select and `#pfLive` says "Effective Communication added at position 1 of 1." | ✓ |
+| | **Move down** → "Effective Communication moved to position 2 of 2.", focus moves to **Move … up** because Down is now disabled at the bottom (the spec rule) | ✓ |
+| | **Remove** → "Tiny course removed from the path.", focus goes to the next item's **Remove** | ✓ |
+| | Button names "Move {title} up/down", "Remove {title} from this path". First ↑ and last ↓ are `disabled` | ✓ |
+| | Touch targets: 40×40px at 375px (31×30 at 1280px with a mouse) | ✓ |
+| | Draft course already in a path: **Draft: hidden from learners** badge, can't be re-added | ✓ |
+| | **Create path** → toast **Path created**, opens "Edit path: …"; **Save path**, **Saving…**; **Delete path** with the spec's confirm copy | ✓ (Delete reviewed in code; same `confirm()` pattern as the course builder) |
+| Staff list | Cards "{n} courses · {n} learners assigned", **New path** | ✓ |
+| My paths (learner) | Cards: "7% · 0 of 2 courses complete"; the completed path shows a **Completed** badge | ✓ (see m3) |
+| Team paths (manager) | Tabs **My paths** / **Team paths** with `aria-current="page"`; "0 of 2 team members complete", "1 of 1 team member complete" | ✓ |
+| Path page (learner) | Progress card "Path progress: 7%", "0 of 2 courses complete · Due Jan 31, 2030"; draft course hidden; badges **In progress** / **Not started** (words, not colour alone); position number `aria-hidden`; no assign form | ✓ |
+| | Certificate banner "You completed this path. View your certificate" (link) | ✓ |
+| | Unassigned path and unknown id → "This path doesn't exist or isn't assigned to you." + ← My paths | ✓ (PO copy) |
+| Path page (staff/manager) | Assign: `paUsers` labelled + Ctrl hint; nothing selected → **Select at least one learner.** inline (`aria-invalid`, `paUsersErr paUsersHint`, focus); due hint **This due date is set on every course in the path.**; past date appends the LMS-11 sentence | ✓ |
+| | Manager whose team all has the path: **Everyone you can assign already has this path.**, **Assign path** disabled and `aria-describedby` the empty-state text | ✓ |
+| | Learners table: progress bar + %, per-course cells with sr-only "{course}: {p}%", Due; scrolls inside `.table-wrap` | ✓ (see m4) |
+| Role gate | Learner typing `#/admin/paths` → dashboard + "You don't have access to that page." (T9 M1 fix in place) | ✓ |
+| 375px | No sideways scroll on any paths screen | ✓ |
+
+### Contrast (WCAG 1.4.3, measured)
+
+| Text | Light | Dark |
+|---|---|---|
+| Errors (`--bad`) | 6.47:1 | 6.29:1 |
+| Hints (`--muted`) | 5.34:1 | 6.72:1 |
+| **Draft: hidden from learners** (`.badge.warn`, 12px) | 4.61:1 | 8.76:1 |
+| **In progress** (`.badge.info`) | 5.55:1 | 4.85:1 |
+| **Not started** (`.badge`) | 4.77:1 | 6.05:1 |
+| Certificate banner (`.alert.ok`) | 14.73:1 | 11.80:1 |
+
+All pass AA. The `warn` badge (4.61:1) and the dark `info` badge (4.85:1) only just clear the 4.5:1 limit, so do not lighten their colours.
+
+### Accepted
+**A1 · ACCEPTED (orchestrator note) · My paths makes one `GET /api/paths/:id` per assigned path** to show "x of n courses complete". The page shows nothing until those calls finish, but the delay is small at realistic path counts. Revisit if the list API adds the counts.
+
+### Minor
+
+#### m1 · FIXED (CSS) · Course titles broke mid-word at 375px
+On the path page, the mini progress bar and the badge left the title column about 100px wide. In the builder, the three buttons did the same. With `.item-text { overflow-wrap:anywhere }`, words split in the middle: "Effective Communicatio / n" (`path-learner-375-light.png`, `builder-draft-375-dark.png`). `hyphens:auto` was tried first, but Chromium on Linux has no hyphenation dictionary.
+**Fix** (end of `public/styles.css`, ≤ 480px only):
+- In builder rows, the title takes the full line and the buttons move to their own line, right-aligned.
+- The path page drops the duplicate mini bar. Each row still says "14% complete" and has a status badge, and the progress card has the bar.
+
+Verified at 375px in light and dark mode (`hyphen-*-375-*-after.png`, file names from the first attempt): whole words, no sideways scroll.
+
+#### m2 · Fixed (frontend) · Focus drops to `<body>` after Create path, Save path and other route re-renders
+After **Create path**, the app goes to the edit page, and focus ends up on the page itself, not on any element. The same happens after Save and after assigning (`router()`). This is the third screen with this pattern (T6 m2, T9 m1).
+**Suggested one-time fix:** at the end of `router()`, after a successful render, move focus to the new page's `h1` with `tabindex="-1"` (the pattern the quiz and reset pages already use), unless the handler has already placed focus. That fixes all three findings at once.
+
+#### m3 · Fixed (frontend) · "View certificate" on a My paths card is not a link
+The completed card shows "**Completed** View certificate", but the whole card links to the path page, so the words promise a different destination. **Fix:** change the text to **Certificate ready**. The path page banner already links to the certificate.
+
+#### m4 · Fixed (frontend) · Learners table course columns are headed only "C1", "C2"
+Each cell has sr-only text with the course name, so screen readers are fine. Sighted users only see the course name on hover (`title`), which doesn't work on touch. **Fix:** add a caption under the table in the style of the course report, for example "C1 = Workplace Safety Essentials · C2 = Effective Communication". Alternatively, use short visible names in the header with `<abbr title>`.

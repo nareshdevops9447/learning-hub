@@ -829,7 +829,7 @@ A possible fill without LMS-4: LMS-18 + LMS-17 + LMS-25 + LMS-22 (4) + LMS-6 (5)
 - **Notes / out of scope:** Source: `docs/design/sprint-2-ux-review.md` m8; the fix is described there (move `#toasts` into the dialog on `showModal()` and back on `close`). No current flow toasts while the dialog is open, so this is low impact. Out of scope: replacing the dialog.
 
 ### LMS-22: Show which video lessons have no length in the course builder
-- **Type:** Story · **Priority:** Should · **Estimate:** 1 (confirmed by the tech lead, Sprint 3 planning 2026-12-22) · **Status:** Ready (Sprint 3 candidate; source UX review m9, and the consequence of the LMS-16 decision below)
+- **Type:** Story · **Priority:** Should · **Estimate:** 1 (confirmed by the tech lead, Sprint 3 planning 2026-12-22) · **Status:** Accepted (PO, 2026-12-22; see "Sprint 3 acceptance log, round 2"; condition: tech-lead final review T28)
 - **As an** instructor **I want** to see at a glance which video lessons are missing a length **so that** I can fix them before learners find they cannot complete the course.
 - **Acceptance criteria**
   1. Given a course with a video lesson whose `duration_sec` is 0 and one with `duration_sec = 270`, When staff open the course builder, Then the first shows a text badge `No length set` and the second shows `Video · 4:30` with no badge. Text and PDF lessons never show the badge.
@@ -890,7 +890,7 @@ A possible fill without LMS-4: LMS-18 + LMS-17 + LMS-25 + LMS-22 (4) + LMS-6 (5)
     - e2e: rewrite the role in the request body to `root` with `page.route` (UX §7), in `test/e2e/account-security.e2e.cjs`.
 
 ### LMS-6: Question bank and randomised quizzes
-- **Type:** Story · **Priority:** Could · **Estimate:** 5 (confirmed by the tech lead, Sprint 3 planning 2026-12-22) · **Status:** Ready (criteria written 2026-12-21; needs a UX note for the quiz editor field and the learner start screen)
+- **Type:** Story · **Priority:** Could · **Estimate:** 5 (confirmed by the tech lead, Sprint 3 planning 2026-12-22) · **Status:** In sprint, **NOT yet accepted** (2026-12-22). QA says Ready, but UX review T15 left two Majors (Add-question form labels; the review shows the correct answer by colour only) and one Minor. Accepted when M2, M3 and m1 are verified fixed and the tests are re-run (see "Sprint 3 acceptance log, round 2"). BUG-6 is closed.
 - **As an** instructor **I want** each attempt to draw N random questions from a larger pool **so that** retakes test understanding rather than memory.
 - **Acceptance criteria**
   1. Given a quiz with 10 questions, When staff set "Questions per attempt" to 5 through `PUT /api/quizzes/:id` (`draw_count`), Then it returns 200 and `GET /api/quizzes/:id` for staff shows `draw_count: 5`. `draw_count` of 0 (the default for every existing quiz) means "use all questions", which is today's behaviour.
@@ -1150,7 +1150,7 @@ Total approved-in-principle work is about 28 points (Track S 8 + 5 conditional, 
 - **Notes / out of scope:** The YouTube parser for canonical ids may ship with LMS-26 as pure string parsing (no network). Playing the lessons is **on hold** (LMS-27): until it is approved, a lesson of a third-party provider is created but not playable and the feature stays behind the OFF flag. Out of scope: playlist URLs, titles read from YouTube, thumbnails.
 
 ### LMS-42: Remove third-party hosts from the seed data
-- **Type:** Tech debt · **Priority:** Must (for Track P) · **Estimate:** 2 (rough) · **Status:** Ready. Approved in principle (follows D3 and D7).
+- **Type:** Tech debt · **Priority:** Must (for Track P) · **Estimate:** 2 (rough) · **Status:** Accepted (PO, 2026-12-22), brought forward from Sprint 4 Track P into Sprint 3 with the stakeholder's approval; conditions: README and runbook migration SQL for existing databases (devops), `docker` CI job on the sprint PR, tech-lead review T28. Approved in principle (follows D3 and D7).
 - **As an** admin **I want** the demo data to load no video from an external host **so that** a demo deployment's browsers contact no Google server, in line with the no-Google-before-consent rule.
 - **Context:** the demo seed lessons in `server/db.js` (line ~236, `const V = 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/'`) point at a Google-hosted bucket, and the e2e suite intercepts that host.
 - **Acceptance criteria**
