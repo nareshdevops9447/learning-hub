@@ -239,3 +239,6 @@ input[aria-invalid="true"]:focus-visible, select[aria-invalid="true"]:focus-visi
   .path-courses .pf-btns { margin-left: auto; }
   .module a.item .path-bar { display: none; }
 }
+/* Sprint 3 UX review T25 (LMS-5b) m1: the public verify page (signed out, no app shell) had no page padding, so the
+   certificate border and the toolbar touched the screen edges at 375px. */
+#root > #view:has(> .certificate) { padding: 1rem; }

@@ -134,7 +134,7 @@ These match the frontend's figures. The badge passes AA for small text, but only
 
 ### Major
 
-#### M1 · Fixed (frontend) · Staff-only builder pages render for learners on a direct URL
+#### M1 · FIXED (frontend, verified in browser T21 + T25: learner typing `#/admin/paths` is sent to the dashboard with a toast) · Staff-only builder pages render for learners on a direct URL
 Signed in as `learner@lms.local`, opening `#/admin/course/{id}` (a course they're enrolled in) shows the full builder: the summary alert, both **No length set** badges, **Set length**, **+ Add module**, Delete and Course settings (`learner-course-*.png`). No redirect and no message. The `on()` route table has no role option, and `/admin/course/:id` doesn't check `isStaff()`. This applies to every `#/admin/*` route.
 - **Not a security hole:** the server refuses every write (learner `PUT /api/lessons/:id` → 403). `GET /api/quizzes/:id` sends a learner no `correct` field. The learner sees only lesson titles they can already see, and every write they try is refused with a 403. I did not check the message each button shows: some builder handlers have no `catch`, so a few may fail silently.
 - **Why Major:** it contradicts LMS-22 AC3 ("A learner never sees it in the builder") for anyone who follows a shared or bookmarked staff link, and the result is a page full of controls that don't work.
@@ -220,7 +220,7 @@ All pass AA.
 
 ### Major
 
-#### M2 · Fixed (frontend) · The **Add question** form has no programmatic labels (WCAG 1.3.1, 4.1.2)
+#### M2 · FIXED (frontend T24, verified in browser T25) · The **Add question** form has no programmatic labels (WCAG 1.3.1, 4.1.2)
 On the same editor page, the form that builds the pool has `<label>Question</label><input name="text">` with no `for`/`id`, and the same for **Type**, **Points** and **Explanation**. The four option inputs have only placeholders ("Option 1"). The radios and checkboxes that mark the correct answer have **no name at all**, so a screen reader user cannot tell which option they're marking as correct. This is the same defect class as Sprint 2 M2 (the lesson form, now fixed). LMS-6 makes the pool the centre of the feature, so this form is now on the main path for instructors.
 **Fix:**
 - Add `for`/`id` pairs: `nqText`, `nqType`, `nqPoints`, `nqExpl`.
@@ -228,13 +228,13 @@ On the same editor page, the form that builds the pool has `<label>Question</lab
 - Each correct-marker: `aria-label="Option {i} is correct"`.
 - Wrap the options in `<fieldset><legend>Options (tick the correct one)</legend>`. The True/False radios already sit inside their labels.
 
-#### M3 · Fixed (frontend) · In the review, the correct answer is shown by colour alone (WCAG 1.4.1)
+#### M3 · FIXED (frontend T24, verified in browser T25) · In the review, the correct answer is shown by colour alone (WCAG 1.4.1)
 After a pass, the correct option of a question the learner got wrong or skipped is marked only by the green `.option.correct` border and background ("○ Right", `review-375-dark.png`, questions 3 and 4). A wrong choice is "●" plus red. The ● / ○ symbols show what was chosen, but nothing in text says which option is correct. The sr-only **Correct./Incorrect.** added in this story covers the question, not the option. LMS-6 AC9 puts this screen in scope.
 **Fix:** inside each option, add a visible word badge after the text: `<span class="badge ok">Correct answer</span>` on correct options (only when `r.passed`, as today), and `<span class="badge">Your answer</span>` on chosen options. Badge contrast is already AA (ok 4.85:1 light).
 
 ### Minor
 
-#### m1 · Fixed (frontend) · The question group's name doesn't include the question
+#### m1 · FIXED (frontend T24, verified in browser T25) · The question group's name doesn't include the question
 With the visible legend (D3), each `<fieldset>` is named "Question 1 of 4". The question text is in an `<h3>` inside the fieldset but outside the legend. Screen reader users who Tab between options hear "Question 1 of 4, group, Right, radio button 1 of 2" and never the question itself, unless they browse.
 **Fix:** move the question text into the legend and keep the look. Use `<legend><span class="muted small">Question 1 of 4</span><span class="q-text">{text} <span class="muted small">(1 pt)</span></span></legend>`, styled as today's `h3` (`display:block; font-weight:600`). Drop the separate `h3`, or keep it `aria-hidden`.
 
@@ -319,12 +319,91 @@ On the path page, the mini progress bar and the badge left the title column abou
 
 Verified at 375px in light and dark mode (`hyphen-*-375-*-after.png`, file names from the first attempt): whole words, no sideways scroll.
 
-#### m2 · Fixed (frontend) · Focus drops to `<body>` after Create path, Save path and other route re-renders
+#### m2 · FIXED (frontend T24, verified in browser T25) · Focus drops to `<body>` after Create path, Save path and other route re-renders
 After **Create path**, the app goes to the edit page, and focus ends up on the page itself, not on any element. The same happens after Save and after assigning (`router()`). This is the third screen with this pattern (T6 m2, T9 m1).
 **Suggested one-time fix:** at the end of `router()`, after a successful render, move focus to the new page's `h1` with `tabindex="-1"` (the pattern the quiz and reset pages already use), unless the handler has already placed focus. That fixes all three findings at once.
 
-#### m3 · Fixed (frontend) · "View certificate" on a My paths card is not a link
+#### m3 · FIXED (frontend T24, verified in browser T25) · "View certificate" on a My paths card is not a link
 The completed card shows "**Completed** View certificate", but the whole card links to the path page, so the words promise a different destination. **Fix:** change the text to **Certificate ready**. The path page banner already links to the certificate.
 
-#### m4 · Fixed (frontend) · Learners table course columns are headed only "C1", "C2"
+#### m4 · FIXED (frontend T24, verified in browser T25) · Learners table course columns are headed only "C1", "C2"
 Each cell has sr-only text with the course name, so screen readers are fine. Sighted users only see the course name on hover (`title`), which doesn't work on touch. **Fix:** add a caption under the table in the style of the course report, for example "C1 = Workplace Safety Essentials · C2 = Effective Communication". Alternatively, use short visible names in the header with `<abbr title>`.
+
+---
+
+## T25 · LMS-5b: Path certificate (frontend T24) + verification of T15/T21 fixes
+
+Task: T25 · Date: 2026-12-22 · Spec: `LMS-5-learning-paths.md` §5 · Code: snapshot `6c38fc3`
+
+### Summary
+
+| Severity | Found | Fixed in this review (CSS) | Open |
+|---|---|---|---|
+| Blocker | 0 | 0 | 0 |
+| Major | 0 | 0 | 0 |
+| Minor | 2 | 1 (m1) | 1 (`public/app.js`) |
+
+Earlier findings verified as **FIXED** with evidence (details below): T15 **M2**, **M3** and **m1**; T21 **m2**, **m3** and **m4**. **Sprint 3 now has no open Blocker or Major in any UX section.** The other "Fixed (frontend)" tags in the T6 and T9 sections were set by the frontend. I checked them in **code only**, not in a browser:
+- T6 m2: Cancel returns focus to the opener, and Save goes through the `router()` h1 focus.
+- T6 m4: `roleLabel`.
+- T9 m1: Save lesson goes through `router()`, so focus lands on the h1 rather than the row's **Edit** button as I suggested. That is acceptable.
+- T9 m2: `aria-label="Delete {title}"` and `Module {n} title`.
+
+T6 m1, m3 and m5 were not checked. QA's e2e or the next UX pass should confirm all of these in a browser.
+
+### How this was tested
+- Temp-DB server on port 3975 with the cleanup trap.
+- Leo was assigned a two-course path ("Original path title": "Original course A", "Course B") and completed both courses, so one path certificate (`P` + 12 hex) and two course certificates exist. **Afterwards**, the path was renamed to "Renamed path" and course A to "Renamed course A", to test the snapshot.
+- A fresh learner with no certificates covers the empty state.
+- For the review badges, each width/theme run used a new two-question quiz: one answer right, one wrong, pass mark 50%.
+- 1280px and 375px, light and dark, Playwright (Chromium). Screenshots: `/tmp/claude-0/-home-user-learning-hub/8744f387-ccb8-595e-b4d4-36adbba8bfd9/scratchpad/t25/shots/`.
+
+### LMS-5b conformance (all four of 1280/375 × light/dark)
+
+| Check | Result |
+|---|---|
+| `#/certificates`: path certificates first, each card has a **Learning path** or **Course** word badge, title, "Issued … · CODE" | ✓ |
+| Path card uses the **stored** title after a rename ("Original path title") | ✓ |
+| Empty state | ✓ "Complete a course or a learning path to earn a certificate." |
+| Path certificate view: "has successfully completed the learning path **Original path title** which covers: • Original course A • Course B" | ✓ The stored snapshot is shown as is, with no links inside the certificate and no "renamed/deleted" labels |
+| `.cert-courses` is a real `<ul>` (list semantics), centred, wraps at 375px | ✓ |
+| 375px padding rule: `.certificate` padding 24px 16px (48px 40px at 1280px) | ✓ |
+| Print: toolbar (`.no-print`) hidden under `media: print` | ✓ (`path-cert-print.png`) |
+| Public verify, signed out: path code typed in **lower case** still verifies (case-insensitive); course code verifies, with an unchanged layout | ✓ |
+| Unknown code | ✓ "Certificate not found" + "Check the code and try again." (no case-sensitivity copy) |
+| Path page banner | ✓ "You completed this path. View your certificate" (a link) |
+| My paths card | ✓ "Completed · Certificate ready" (T21 m3) |
+
+Course certificates show the **live** course title ("Renamed course A"). This is unchanged existing behaviour: only path certificates keep a snapshot (ADR-0007), so it is not a finding.
+
+### Contrast (measured)
+
+| Text | Light | Dark |
+|---|---|---|
+| **Learning path** (`.badge.info`, 12px) | 5.55:1 | 4.85:1 |
+| **Course** (`.badge`) | 4.77:1 | 6.05:1 |
+| **Correct answer** (`.badge.ok`) on the green option | 4.85:1 | 8.22:1 |
+| **Your answer** (`.badge`) | 4.77:1 | 6.05:1 |
+| `#paKey` (`--muted`) | 4.99:1 | 7.29:1 |
+
+All pass AA. The certificate keeps its fixed paper colours in dark mode, as before.
+
+### Verification of earlier findings
+
+| Finding | Evidence | Status |
+|---|---|---|
+| T15 **M2** Add-question labels | `getByLabel` finds exactly one each of Question, Type, Points, Explanation (shown after passing), Option 1, **Option 1 is correct**, Option 3 (optional). Options sit in `group "Options (tick the correct one)"`, True/False in `group "Correct answer"` | **FIXED** |
+| T15 **M3** correct answer by colour only | Review options read "● Right **Your answer** **Correct answer**", "○ Right **Correct answer**", "● Wrong **Your answer**". Words, not colour; no sideways scroll at 375px (`review-badges-375-*.png`) | **FIXED** |
+| T15 **m1** group name | Accessible names: `group "Question 1 of 2 Pick Right, first question (1 pt)"` (`aria-labelledby` = legend + text) | **FIXED** |
+| T21 **m2** focus after re-render | Focus lands on the page `h1` after **Create path** ("Edit path: …"), after **Save path**, and after **Assign path** ("Renamed path") | **FIXED** |
+| T21 **m3** "View certificate" text | Now "Certificate ready" | **FIXED** |
+| T21 **m4** C1/C2 key | `#paKey`: "C1 = Renamed course A · C2 = Course B · ✓ complete, • started" | **FIXED** |
+
+### Minor
+
+#### m1 · FIXED (CSS) · The public verify page had no page padding
+Signed out, the certificate renders without the app shell, so `#view` had 0 padding. The certificate's gold border and the **Print / Save PDF** button touched the screen edges at 375px (`public-path-375-light.png`). Fixed with `#root > #view:has(> .certificate) { padding: 1rem; }`. Only the bare certificate page is affected: the signed-in view and the bare reset page keep their own padding (verified: reset `#view` padding is still 0, and the signed-in padding is unchanged). After the fix, the certificate starts 16px from the edge at 375px with no sideways scroll (`public-cert-*-after.png`).
+
+#### m2 · Fixed (frontend) · A signed-out visitor sees "← Certificates" on the verify page
+On the public verify page, the toolbar link goes to `#/certificates`, which sends a signed-out visitor (an employer checking a code) to the sign-in screen.
+**Fix:** render the "← Certificates" link only when `state.user` is set. Keep **Print / Save PDF** for everyone.

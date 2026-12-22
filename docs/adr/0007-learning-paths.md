@@ -158,6 +158,7 @@ Certificates are **never revoked** (5b out of scope; ADR-0005 decision 2 applies
   - The assignment fan-out (users × courses) runs in one synchronous `tx`; cap it with the existing body limit plus `course_ids ≤ 50`.
   - The `keepDueWhenNull` difference from `POST /api/enrollments` must be documented in the README.
 - **Follow-ups (not Sprint 3):** auto-enrol on course added, a path due date per course, path notifications, revocation, PDF.
+- **Atomic completion (review m1, decided 2026-12-22).** Path-certificate issuance runs inside the learner's completion transaction and has no savepoint. If the insert throws, the whole lesson/quiz completion rolls back and the request returns 500 (consistency over availability; no course or path certificate is ever half-issued). Operator recovery: the 500 is logged by the server's catch-all (`console.error` of the original error, naming the failing `path_certificates` statement); fix the cause (for example a corrupt row or a DB trigger/constraint), then the learner simply retries the same action. Nothing is lost or duplicated, because the retry re-runs the completion and issuance is idempotent (`INSERT OR IGNORE`, UNIQUE (user_id, path_id)).
 
 ## Tests (owners per `docs/scrum/sprints/sprint-3-tasks.md`)
 

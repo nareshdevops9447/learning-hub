@@ -28,7 +28,7 @@ deactivate the seeded accounts before exposing the service** (see the [runbook](
 - Upload videos/PDFs (stored in `uploads/`, streamed with HTTP Range so seeking works) or paste a video URL
 - Sequential mode: each item unlocks only when the previous one is complete (enforced server-side)
 - Draft / published courses, categories, levels, catalog search
-- **Duration field** (LMS-16): the lesson editor asks staff for each video's length as seconds (`270`), `m:ss` (`4:30`) or `h:mm:ss` (`1:04:30`), from 1 second to 24 hours, and shows what will be saved. It is pre-filled from the video's metadata and can be overwritten. Learners see a notice when a video has no length yet. See [Behaviour changes in 1.2.0](#behaviour-changes-in-120-accepted-by-the-stakeholder-2026-12-22).
+- **Duration field** (LMS-16): the lesson editor asks staff for each video's length as seconds (`270`), `m:ss` (`4:30`) or `h:mm:ss` (`1:04:30`), from 1 second to 24 hours, and shows what will be saved. It is pre-filled from the video's metadata and can be overwritten. Learners see a notice when a video has no length yet, and staff see a "No length set" badge. See [Behaviour changes in 1.2.0](#behaviour-changes-in-120-accepted-by-the-stakeholder-2026-12-22).
 
 **Progress tracking (per user)**
 - Video resume: the last position is saved, and the next visit continues from there
@@ -61,9 +61,33 @@ deactivate the seeded accounts before exposing the service** (see the [runbook](
 - The Assign learners due date must be a real calendar date (`YYYY-MM-DD`); a past date is allowed and shows overdue at once.
 - The forms show errors inline next to the field (`aria-invalid`, focus moves to the field), keep what was typed, and disable the button while the request runs. Toasts are announced to screen readers.
 
+**Learning paths and path certificates** (LMS-5a, LMS-5b, [ADR-0007](docs/adr/0007-learning-paths.md))
+- An admin or instructor builds a path: a title, a description and an ordered list of **published** courses (1 to 50, each at most once). Staff open **Learning paths** in the sidebar.
+- Staff and managers assign a path to learners (a manager only to their own team), with an optional due date. Assigning enrols each learner in every published course of the path that they are not enrolled in yet. Nothing is ever removed or reduced.
+- **Due dates (A6):** a path assigned **without** a `due_date` **keeps** any due date already on an existing course enrolment. A path assigned **with** a `due_date` sets it on every published course of the path. This differs from `POST /api/enrollments`, which clears an existing due date when none is sent; that route is unchanged.
+- Path progress is computed on every read from the enrolments (the average of the published courses, rounded half up; no stored value). A path is complete when it has at least one published course and all of them are complete. Draft courses are left out for learners and managers; staff see them marked Draft.
+- A learner sees only the paths assigned to them; any other path returns 404, so ids do not leak.
+- **Path certificate:** issued once per learner and path, in the same transaction as the course completion that finishes the path (or at assignment, when the learner had already finished every course). It stores a snapshot of the path title and its published courses at that moment, so later edits do not change it. A learner who was never assigned the path never gets one.
+- Deleting a path keeps its certificates (they show the stored title). **Deleting a user deletes their path certificates, exactly like their course certificates**, and those codes stop verifying.
+
+**Question bank and randomised quizzes** (LMS-6)
+- A quiz can draw a random subset of its questions for each attempt: staff set **Questions per attempt** (`draw_count`, 0 means all, the default). The draw is stored with the attempt when it starts, so reloading or resuming shows the same questions in the same order and uses no extra attempt. Only the drawn questions are graded, shown in the review and stored.
+- A question deleted after the draw is skipped. Attempts started before this feature, and quizzes with `draw_count = 0`, behave as before.
+
+**Account security, Sprint 3** (LMS-17, LMS-18, LMS-19, LMS-25)
+- An admin password change on `PUT /api/users/:id` also **cancels the user's unused reset links** (LMS-18), so an old link cannot undo the new password. Together with the earlier rule it signs out the user's other sessions and clears a lock. The admin's own session is kept.
+- Admin-created accounts need a password of at least 6 characters, and the role must be `learner`, `instructor`, `manager` or `admin`. Whitespace-only passwords are rejected on register, reset, `POST /api/users` and `PUT /api/users/:id`. Passwords are never trimmed (hashed exactly as sent), and the length counts UTF-16 code units. Details under "User routes" below.
+
+**Course builder**
+- A video lesson with no length shows a **No length set** badge and a **Set length** button in the course builder (and a summary count), so staff can find the lessons that [cannot be completed](#behaviour-changes-in-120-accepted-by-the-stakeholder-2026-12-22). Text and PDF lessons never show it.
+- Staff pages (course builder, learning paths admin, and so on) are guarded in the browser: a learner or manager who types the URL is sent to the dashboard with "You don't have access to that page." The server enforces authorisation either way.
+
+**Self-hosted demo media** (LMS-42)
+- The demo seed contacts **no third-party host**: its four video lessons are short clips in `public/demo/` (`hazards.mp4`, `ppe.mp4`, `fire-evacuation.mp4`, `active-listening.mp4`) served by the app with Range support, and the seed courses have no thumbnails. To keep a deployment free of third-party requests, use only uploads (`/uploads/...`) or `/demo/...` paths as video URLs and do not paste external URLs. Databases created before 1.3.0 still point at the old Google sample files: see [runbook section 11](docs/ops/runbook.md#demo-videos-moved-to-public-demo-lms-42).
+
 **Assessments**
 - Single-choice, multiple-choice and true/false questions with points
-- Pass mark, attempt limit, time limit (enforced server-side) and question shuffling
+- Pass mark, attempt limit, time limit (enforced server-side), question shuffling and optional random draws (see above)
 - Answers are never sent to learners. The review shows correct answers only after passing.
 
 **Performance appraisals**
@@ -77,7 +101,7 @@ deactivate the seeded accounts before exposing the service** (see the [runbook](
 - Learner transcript: courses, progress and full assessment history
 - Assign courses with a due date to users (a manager can assign only to their own team)
 - User management: roles, reporting lines, departments, deactivation, lock status, unlock and reset links
-- Certificates are printable and can be verified by code at `/#/certificate/<code>`
+- Certificates are printable and can be verified by code at `/#/certificate/<code>` (course codes are 12 hex characters, path codes start with `P`)
 
 **Operations**
 - `GET /api/health` for load balancers and the Docker `HEALTHCHECK`
@@ -166,7 +190,7 @@ npm run e2e
 
 (In the project's dev sandbox Playwright and Chromium are pre-installed globally and resolve through
 `NODE_PATH`, so those install steps are skipped there.) The specs are CommonJS (`*.e2e.cjs`) for that reason.
-The e2e suite needs no network: the seed video host is intercepted and served from `test/e2e/fixtures/sample.mp4`.
+The e2e suite needs no network. The demo seed uses self-hosted clips, and the harness fails any test that reaches a non-local host (naming it) unless the test explicitly stubs it with `stubVideo`, which serves `test/e2e/fixtures/sample.mp4`.
 
 The e2e harness (`test/e2e/helpers.cjs`) starts one server per spec file on a free port. It protects against orphan
 servers: the server child watches its stdin pipe and exits when the test process dies (even by SIGKILL), and the test
@@ -187,7 +211,7 @@ process kills its servers on exit and on SIGINT/SIGTERM/SIGHUP.
 - **Dependabot** (LMS-12): `.github/dependabot.yml` proposes weekly updates for the Docker base image (Node major bumps are ignored), npm and GitHub Actions. GitHub reads it from the default branch, so it starts once merged to `main`. `pull_request` is unfiltered so those PRs run every job.
 - `test/ci-config.test.js` (part of `npm test`) guards the workflow, the retry script and the Dependabot file.
 
-## API reference (Sprint 1 and 2 additions)
+## API reference (Sprint 1 to 3 additions)
 
 JSON in and out. Authenticated routes take `Authorization: Bearer <token>` (from `POST /api/auth/login`).
 Errors are `{ "error": "<message>" }` with the HTTP status. The existing course, lesson, quiz, report and
@@ -232,6 +256,21 @@ Allowed for inactive users too (a reset does not reactivate them).
 - **403** for non-admins · **404** `User not found`
 
 The origin of `url` is `PUBLIC_URL` when set, otherwise `http(s)://<Host header>`.
+
+### User routes: passwords and roles (LMS-9, LMS-17, LMS-18, LMS-19, LMS-25)
+`POST /api/users` and `PUT /api/users/:id` are admin only (others get 403). Validation runs **before hashing and before any write**, so a 400 changes nothing.
+
+`POST /api/users` checks in this order, and the first failure wins:
+1. **400** `Name, email and password are required` (name, email or password missing, null or `""`).
+2. **400** `Enter a valid email address`.
+3. **400** `Password must be at least 6 characters`: not a string (numbers, arrays, objects: no coercion), shorter than 6 UTF-16 code units, or only whitespace.
+4. **400** `Role must be learner, instructor, manager or admin`: only when `role` is sent; case-sensitive, no coercion. Omitted means `learner`.
+5. **409** `Email already exists`.
+
+`PUT /api/users/:id`: **404** `User not found` comes first, so an unknown id never reveals validation rules. A missing, `null` or `""` password means "no password change". A sent password is checked with the same 400 as above, then `role` (same message; omitted means unchanged). The body's `email` is **ignored** (it cannot be changed here).
+- **200** `{ "ok": true }`. When a new password is set, in one transaction: the lock and failed-login count are cleared, **all the user's other sessions are deleted** (the caller's own is kept), and **all the user's unused reset links are deleted** (LMS-18; used links stay for the audit trail).
+
+Passwords are never trimmed: surrounding spaces are part of the password (login needs them). The same "6+ characters, not only whitespace" rule applies to `POST /api/auth/register` (**400** `Name, email and a password of 6+ characters are required`) and `POST /api/auth/reset` (**400** `Password must be at least 6 characters`, and the token stays usable). Non-string passwords on those two routes are now 400 too.
 
 ### `GET /api/notifications`
 Any logged-in user (**401** without a token). Items are sorted by `due_date` ascending
@@ -297,6 +336,45 @@ Strings (`"60"`), decimals (`12.5`) and `null` are refused, not converted. A `PU
   watch time are saved but it cannot complete. Once staff set a duration, the time already credited counts on the
   next beat. `course_progress` is `null` unless this beat completed the lesson.
 
+### Learning paths (LMS-5a, Sprint 3)
+All routes need a bearer token. Errors follow the usual `{ "error" }` shape. For every route that names an id, an unknown path is **404** `Path not found` before any validation.
+
+| Route | Who | Notes |
+|---|---|---|
+| `GET /api/paths` | any user | Learners see only paths assigned to them; staff and managers see all. |
+| `GET /api/paths/:id` | any user | A learner who is not assigned gets **404** `Path not found`. |
+| `POST /api/paths` | admin, instructor | **201**, returns the path detail. |
+| `PUT /api/paths/:id` | admin, instructor | Only the fields sent are changed; **200** with the detail. |
+| `DELETE /api/paths/:id` | admin, instructor | **200** `{ "ok": true }`; assignments go, certificates stay. |
+| `POST /api/paths/:id/assign` | admin, instructor, manager | Manager: own team only. |
+| `GET /api/paths/:id/assignments` | admin, instructor, manager | Manager: only their direct reports. |
+
+Learners get **403** on the staff-only routes and on assign and assignments.
+
+Body of `POST` and `PUT`: `{ "title", "description", "course_ids": [3, 5, 4] }`; the order of `course_ids` is the path order. `POST` needs `title` and `course_ids`; on `PUT` a field that is absent is unchanged. **400** messages (nothing is saved): `Path title is required`, `Path title must be 120 characters or fewer`, `Description must be text`, `Description must be 2000 characters or fewer`, `Add at least one course to the path`, `course_ids must be an array of course ids`, `A path can have at most 50 courses`, `A course can appear only once in a path`, `Unknown course id: 99`, `Only published courses can be added: 7` (a draft course already in the path may stay on `PUT`).
+
+List and detail items: `id, title, description, course_count` (published courses), `assigned`, `progress` and `completed` (both `null` when the caller is not assigned), `due_date`, `certificate_code` and `team` (`null` for learners, otherwise `{ assigned, completed }`; a manager's counts cover their team). The detail adds `courses: [{ id, title, position, published, enrolled, progress, completed_at, due_date }]`; learners do not see draft courses.
+
+`POST /api/paths/:id/assign` body `{ "user_ids": [4, 7], "due_date": "2027-03-01" }` (`due_date` optional):
+- **200** `{ "ok": true, "assigned": 2, "enrolled": 3 }`: `assigned` is the number of users, `enrolled` the number of **new** course enrolments. Assigning again is safe (idempotent).
+- Checks run in this order: the date (**400** `Due date must be a valid date (YYYY-MM-DD)`), `user_ids` (**400** `user_ids must be a non-empty array of user ids`, **400** `Unknown user id: ...`), the manager's team rule (**403** `You can only assign your own team`), then **400** `This path has no published courses`.
+- **Due-date rule (A6):** no `due_date` keeps existing course due dates and the path's own date; a `due_date` is set on the path and on every published course of it. `POST /api/enrollments` still clears an existing date when none is sent.
+- A learner who already finished every course gets the path certificate at once.
+
+`GET /api/paths/:id/assignments` returns `[{ user_id, name, email, assigned_at, due_date, progress, completed, courses: [{ course_id, progress, completed_at }] }]`.
+
+### Path certificates (LMS-5b, Sprint 3)
+- A path certificate has a code of `P` plus 12 uppercase hex characters (13 characters). It is issued **once** per learner and path (a unique constraint), in the same transaction as the change that completes the path: a course completion, a staff edit of the path's courses, or a course update or delete that leaves the path complete. It stores a **snapshot** of the path title and its published courses at that time.
+- `GET /api/certificates` returns the caller's path certificates first, then course certificates; every item has `kind`: `"path"` (`{ kind, id, path_id, path_title, courses: [{ id, title }], code, issued_at }`) or `"course"` (the existing fields plus `kind`).
+- `GET /api/certificates/verify/:code` (no auth) resolves course codes and path codes. Codes are not case-sensitive. A path code returns `{ kind: "path", code, issued_at, name, path_title, courses }`; a course code returns the existing shape. Unknown codes are **404** `Certificate not found`.
+- Deleting a user deletes their path certificates as it does their course certificates (cascade), so those codes stop verifying. Deleting a path keeps its certificates (`path_id` becomes null).
+
+### Question bank and quiz attempts (LMS-6, BUG-6, Sprint 3)
+- `PUT /api/quizzes/:id` accepts `draw_count` (staff only), an integer from 0 to the number of questions now in the quiz; 0 means all. No coercion: `"5"`, `2.5`, `null` and `true` are refused. **400** `Questions per attempt must be between 1 and 8 (or 0 for all)` (8 stands for the pool size); nothing is saved. The column is `quizzes.draw_count INTEGER NOT NULL DEFAULT 0`, and `quiz_attempts.question_ids` stores the draw as JSON (NULL for older attempts).
+- `GET /api/quizzes/:id` now also returns `draw_count`, `question_count`, `questions_per_attempt` (`min(draw_count, question_count)`, or all when `draw_count` is 0) and `open_attempt` (`{ id, started_at, deadline }` or `null`). A learner can resume an open attempt from it. Questions with their correct answers are still returned only to staff.
+- `POST /api/quizzes/:id/start` draws once and stores the ids; calling it again while an attempt is open returns the same questions in the same order and uses no attempt. With the quiz's `shuffle` off, drawn questions keep quiz order; on, they are in draw order.
+- `POST /api/attempts/:id/submit` grades only the drawn questions and ignores answers to others. **400** `Answers must be lists of option numbers` (BUG-6, was a 500) when `answers` is not an object or a value is not a list of integers; nothing is graded and the attempt stays open (`null` or a missing value means unanswered).
+
 ## Behaviour changes in 1.2.0 (accepted by the stakeholder 2026-12-22)
 
 Three changes in 1.2.0 can surprise an existing installation. The stakeholder accepted all three on 2026-12-22.
@@ -313,11 +391,13 @@ Three changes in 1.2.0 can surprise an existing installation. The stakeholder ac
 ## Architecture
 
 ```
-server/db.js             schema (14 tables), idempotent migrations (addColumn), password hashing, seed data
+server/db.js             schema (18 tables), idempotent migrations (addColumn), password hashing, seed data
 server/server.js         router, auth (bearer sessions, lockout, reset links), REST API, health check,
                          progress engine, static + range serving
 server/notifications.js  getNotifications(user): due-date notifications computed per request (ADR-0002)
-public/                  index.html, app.js (hash-routed SPA incl. reset page and notifications bell),
+server/paths.js          learning paths and path certificates (ADR-0007), mounted by server.js
+server/quiz-draw.js      pure helpers for random question draws (LMS-6)
+public/                  demo/ (four self-hosted clips), index.html, app.js (hash-routed SPA incl. reset page and notifications bell),
                          styles.css (light/dark, responsive)
 test/*.test.js           npm test (191): api (locking, anti-skip, grading, certificates, permissions), appraisals,
                          auth (lockout, reset links), health, notifications, users (LMS-9/10), enrollments
@@ -333,7 +413,7 @@ docs/                    adr/ (decisions), ops/runbook.md, scrum/ (backlog, spri
 
 Key tables: `users` (incl. `failed_logins`, `locked_until`), `courses`, `modules`, `lessons`, `quizzes`,
 `questions`, `enrollments`, `lesson_progress`, `quiz_attempts`, `certificates`, `competencies`, `appraisals`,
-`sessions`, `password_resets` (hashed reset tokens). Schema changes are additive migrations that run at start-up.
+`sessions`, `password_resets` (hashed reset tokens), `paths`, `path_courses`, `path_assignments`, `path_certificates` (Sprint 3), and the columns `quizzes.draw_count` and `quiz_attempts.question_ids`. Schema changes are additive migrations that run at start-up.
 
 ### Architecture decisions
 
@@ -341,6 +421,9 @@ Key tables: `users` (incl. `failed_logins`, `locked_until`), `courses`, `modules
 - [ADR-0002](docs/adr/0002-computed-notifications.md): in-app notifications are computed at request time, not stored.
 - [ADR-0003](docs/adr/0003-account-lockout-and-reset-tokens.md): account lockout state and admin-issued reset tokens.
 - [ADR-0004](docs/adr/0004-third-party-video-lessons.md) (**Proposed**): YouTube/Vimeo lessons feeding the server-capped heartbeat. Not implemented.
+- [ADR-0005](docs/adr/0005-fail-closed-video-completion.md): video completion fails closed against the staff-set duration.
+- [ADR-0007](docs/adr/0007-learning-paths.md): learning paths, assignments and path certificates (built in Sprint 3).
+- Sprint 4 groundwork designs, **all Proposed and not implemented**: [ADR-0006](docs/adr/0006-video-provider-architecture.md) (video providers; no Google-contacting code until the compliance gates are signed off), [ADR-0008](docs/adr/0008-token-isolation-and-cookie-auth.md) (cookie auth) and [ADR-0009](docs/adr/0009-security-headers.md) (security headers).
 
 ## Production notes
 - Run it behind HTTPS (the Compose `https` profile with Caddy, or nginx). Set `PUBLIC_URL` and, as needed, `PORT` and `LMS_DB`.

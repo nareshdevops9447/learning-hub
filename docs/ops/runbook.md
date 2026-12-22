@@ -249,7 +249,7 @@ the dev-sandbox global install together.
 | Reset links point at the wrong host | Set `PUBLIC_URL`. |
 | `database is locked` during backup | Rare; the backup waits up to 10 s. Re-run it. |
 
-## 11. Data notes after upgrading to 1.2.0
+## 11. Data notes after upgrading to 1.2.0 and 1.3.0
 
 Run the queries with the same snippet pattern as section 8 (Compose: `docker compose exec -T lms node
 --disable-warning=ExperimentalWarning - <<'JS' ... JS`; without Docker: `LMS_DB=/path/to/data.db node
@@ -338,3 +338,65 @@ console.table(db.prepare(`
 To act on a row, reset that learner's lesson with a bound-parameter `UPDATE lesson_progress SET completed = 0,
 completed_at = NULL WHERE user_id = ? AND lesson_id = ?` after a backup (section 5); course progress recalculates on
 the learner's next change, and an issued certificate is not withdrawn by this.
+
+## 11b. Upgrading to 1.3.0 (Sprint 3)
+
+Take a backup first (section 5). The new tables and columns are created by idempotent migrations at start-up; there
+is nothing to run for them. Only the demo videos below need a manual step on an existing database.
+
+### New tables and columns
+- Tables: `paths`, `path_courses`, `path_assignments`, `path_certificates` (learning paths and path certificates).
+- Columns: `quizzes.draw_count` (default 0 = every question) and `quiz_attempts.question_ids` (NULL for old attempts).
+- Existing quizzes and attempts behave as before until staff set **Questions per attempt**.
+- **Backup and restore are unaffected:** `VACUUM INTO` copies every table, so the new ones are in each archive, and
+  `scripts/restore.sh` needs no change. A 1.3.0 backup restored under 1.2.0 is readable (the old code ignores the new
+  tables), but path certificates and draws are then invisible; use the data-restore rollback in section 7 only with a
+  pre-upgrade backup.
+- Deleting a user removes their path certificates together with their course certificates (cascade).
+
+### Demo videos moved to `public/demo` (LMS-42)
+A fresh 1.3.0 database seeds four self-hosted clips (`/demo/hazards.mp4`, `ppe.mp4`, `fire-evacuation.mp4`,
+`active-listening.mp4`), so the demo contacts no third-party host. A database seeded by 1.2.0 or earlier still has
+the Google sample URLs on its four demo lessons, so those learners' browsers contact `commondatastorage.googleapis.com`.
+The seed never runs on a non-empty database, so update the rows once. The image already contains `public/demo`
+(the Dockerfile copies all of `public/`; the CI `docker` job does not yet check that the clips are served). Idempotent; run it with the section 8 snippet pattern:
+
+```js
+const { DatabaseSync } = require('node:sqlite');
+const db = new DatabaseSync(process.env.LMS_DB);
+db.exec('PRAGMA busy_timeout = 5000');
+const B = 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/';
+console.log('lessons updated:', db.prepare(`UPDATE lessons SET video_url = CASE video_url
+  WHEN '${B}ForBiggerBlazes.mp4' THEN '/demo/hazards.mp4'
+  WHEN '${B}ForBiggerEscapes.mp4' THEN '/demo/ppe.mp4'
+  WHEN '${B}ForBiggerFun.mp4' THEN '/demo/fire-evacuation.mp4'
+  WHEN '${B}ForBiggerJoyrides.mp4' THEN '/demo/active-listening.mp4'
+  ELSE video_url END
+  WHERE video_url IN ('${B}ForBiggerBlazes.mp4', '${B}ForBiggerEscapes.mp4', '${B}ForBiggerFun.mp4', '${B}ForBiggerJoyrides.mp4')`).run().changes);
+```
+
+The same statement without the `WHERE` line is equivalent (it rewrites other rows to themselves); the `WHERE` only
+makes the count meaningful. Learner progress is untouched (it is keyed by lesson id). Then list any **remaining**
+external video, attachment or thumbnail URLs (staff-entered links are legitimate, but each one makes learners'
+browsers contact that host; relevant for the GDPR review of third-party embeds):
+
+```js
+const { DatabaseSync } = require('node:sqlite');
+const db = new DatabaseSync(process.env.LMS_DB);
+db.exec('PRAGMA busy_timeout = 5000');
+console.table(db.prepare(`
+  SELECT 'lesson video' AS what, l.id, l.title, l.video_url AS url FROM lessons l
+    WHERE l.video_url LIKE 'http://%' OR l.video_url LIKE 'https://%' OR l.video_url LIKE '//%'
+  UNION ALL SELECT 'lesson attachment', l.id, l.title, l.attachment_url FROM lessons l
+    WHERE l.attachment_url LIKE 'http://%' OR l.attachment_url LIKE 'https://%' OR l.attachment_url LIKE '//%'
+  UNION ALL SELECT 'course thumbnail', c.id, c.title, c.thumbnail_url FROM courses c
+    WHERE c.thumbnail_url LIKE 'http://%' OR c.thumbnail_url LIKE 'https://%' OR c.thumbnail_url LIKE '//%'
+  ORDER BY 1, 2`).all());
+```
+
+An empty table means every media URL is same-origin (`/demo/...` or `/uploads/...`). Uploaded text lesson content
+(markdown) can also contain links or images; this query does not scan it.
+
+### Existing admin sessions and reset links
+Nothing to do. From 1.3.0 an admin password change cancels that user's unused reset links; links issued earlier stay
+valid until used or expired (24 h) unless the password is changed again.
