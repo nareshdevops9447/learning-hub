@@ -236,3 +236,35 @@ test('Migration: on an existing populated pre-LMS-6 DB the columns are added; a 
   assert.equal(d.prepare("SELECT COUNT(*) AS n FROM pragma_table_info('quizzes') WHERE name = 'draw_count'").get().n, 1);
   d.close();
 });
+
+// ---------- BUG-6: malformed answers are a 400, never a 500 ----------
+test('BUG-6: non-list answer values are a 400, nothing is written, the attempt stays open and a valid resubmit works', async () => {
+  const { quiz, ids } = await quizWith(3);
+  const at = (await start(quiz)).data.attempt_id;
+  const MSG = 'Answers must be lists of option numbers';
+  const bad = [
+    ['a string', { [ids[0]]: '0' }], ['a number', { [ids[0]]: 0 }], ['an object', { [ids[0]]: { 0: 1 } }], ['true', { [ids[0]]: true }],
+    ['a nested array', { [ids[0]]: [[0]] }], ['a string entry', { [ids[0]]: ['0'] }], ['a non-integer entry', { [ids[0]]: [0.5] }],
+    ['a null entry', { [ids[0]]: [null] }], ['one bad value among good ones', { [ids[0]]: [0], [ids[1]]: 'x' }],
+    ['answers as an array', [[0]]], ['answers as a string', 'abc'], ['answers as a number', 5],
+  ];
+  for (const [label, answers] of bad) {
+    const r = await submit(at, answers);
+    assert.equal(r.status, 400, label);
+    assert.equal(r.data.error, MSG, label);
+    assert.equal(attemptRow(at).submitted_at, null, `${label}: attempt still open`);
+  }
+  assert.equal((await call(learnerT, 'POST', `/api/attempts/${at}/submit`, [1, 2])).status, 400, 'array-valued top-level body');
+  const ok = await submit(at, { [ids[0]]: [0], [ids[1]]: null, [ids[2]]: [0] });
+  assert.equal(ok.status, 200, 'null means unanswered');
+  assert.equal(ok.data.points, 1 + 3);
+});
+
+test('BUG-6: answers null or missing is still an empty submission; an already-submitted attempt keeps its own 400', async () => {
+  const { quiz } = await quizWith(2);
+  const a1 = (await start(quiz)).data.attempt_id;
+  assert.equal((await submit(a1, null)).status, 200);
+  assert.equal((await submit(a1, { x: 'bad' })).data.error, 'Attempt already submitted');
+  const a2 = (await start(quiz)).data.attempt_id;
+  assert.equal((await call(learnerT, 'POST', `/api/attempts/${a2}/submit`, {})).status, 200);
+});

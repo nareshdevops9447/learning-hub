@@ -1,0 +1,243 @@
+# Sprint 3 UX review
+
+Owner: ux-designer · Branch `sprint-3` · One section per UI task, added as each task lands (retro item 9).
+
+---
+
+## T6 · LMS-17, LMS-18, LMS-25, LMS-19: Add/Edit user, register and reset page (frontend T5 + T5b)
+
+Task: T6 · Date: 2026-12-22 · Spec: `LMS-17-18-25-user-forms.md` · Code: commit `8590468` plus the uncommitted `public/app.js` in the working tree
+
+### Summary
+
+| Severity | Found | Fixed in this review (CSS) | Open |
+|---|---|---|---|
+| Blocker | 0 | 0 | 0 |
+| Major | 0 | 0 | 0 |
+| Minor | 5 | 0 (all 5 fixed by frontend after the review) | 0 |
+| Accepted deviation | 1 | n/a | n/a |
+
+**There are no open Blockers or Majors.** The forms match the spec at 1280px and 375px in light and dark mode. Every field has a programmatic label. The inline errors set `aria-invalid` and `aria-describedby` (error first) and move focus. The warning joins the field description only while it is shown. Success and failure messages go through the `#toasts` live region. No CSS fix was needed: the frontend had already extended the invalid border and the 2px focus-ring offset to `select[aria-invalid="true"]` (`public/styles.css` lines 136 and 182), as the spec asked.
+
+### How this was tested
+- Temp-DB server on port 3987 with the cleanup trap from `docs/qa/temp-servers.md`. Playwright (Chromium) used the e2e helpers, with fresh users created through the API and one user locked by 5 failed logins.
+- Server 400s are real responses: `page.route` rewrote the request body (`password: "123"`, `role: "root"`) and the real server answered.
+- Screenshots: `/tmp/claude-0/-home-user-learning-hub/8744f387-ccb8-595e-b4d4-36adbba8bfd9/scratchpad/t6/shots/`, named `<screen>-<state>-<width>-<scheme>.png`.
+
+### Spec conformance (all four of 1280/375 × light/dark)
+
+| Check | Result |
+|---|---|
+| Add: hint **At least 6 characters.**, `aria-describedby="ufPwHint"` | ✓ |
+| Add: `12345`, six spaces, tabs + spaces → **Use at least 6 characters.** inline, no request sent, `aria-describedby="ufPwErr ufPwHint"`, focus on the field, cleared on input | ✓ (0 requests) |
+| Add: invalid email + short password → email error only (LMS-25 order) | ✓ |
+| Add: server 400 `Password must be at least 6 characters` → inline under Password | ✓ |
+| Role select with readable labels (Learner, Manager, Instructor, Admin; values unchanged) | ✓ |
+| Server 400 `Role must be learner, instructor, manager or admin` → inline under Role, `aria-invalid`, red border, focus, form open, values kept | ✓ |
+| Role error clears on `change` | ✓ |
+| Edit: label **New password (optional)**, hint **At least 6 characters. Leave empty to keep the current password.** | ✓ |
+| Edit, another user: warning appears on typing, joins `aria-describedby` (`ufPwHint ufPwWarn`), leaves it when the field is emptied, button **Save and sign out Tara** → **Saving…** (disabled) → **Save** | ✓ |
+| Edit, short password: `ufPwErr ufPwHint ufPwWarn` (error first), warning stays visible | ✓ |
+| Edit, yourself: **Saving signs you out on your other devices. You stay signed in here.**, button stays **Save** | ✓ |
+| Toasts: **Password changed. Tara Target is signed out everywhere, and any reset link you sent them no longer works.** Locked user adds **Lou Locked is unlocked.** No password: **Saved** | ✓ (see m5 for copy) |
+| Register: whitespace-only → **Use at least 6 characters.** inline under Password, no request, focus | ✓ |
+| Register: invalid email + whitespace password → email error only | ✓ |
+| Reset page: whitespace-only → inline `pwErr`, focus | ✓ |
+| Tab order (Add): Name → Email → Password → Role → Manager → Department → Job title → Save → Cancel. The warning is not focusable (correct) | ✓ |
+| 375px: no sideways scroll on People (table scrolls inside `.table-wrap`), register or reset | ✓ |
+
+### Contrast (WCAG 1.4.3, measured)
+
+| Text | Light | Dark |
+|---|---|---|
+| Password hint (`--muted` on `--surface`) | 5.34:1 | 6.72:1 |
+| Errors: password, role, register, reset (`--bad`) | 6.47:1 | 6.29:1 |
+| Password-change warning (`--text` on `--warn-soft`) | 15.10:1 | 12.04:1 |
+| Toast | 15.37:1 | 15.55:1 |
+
+All pass. Every error, hint and warning is text, so information is never given by colour alone (1.4.1).
+
+### Accepted deviation
+
+**D1 · ACCEPTED (orchestrator decision) · Register blocks only whitespace-only passwords inline.** A short password that isn't blank (for example `123`) is sent to the server. It comes back as the form-level alert **Name, email and a password of 6+ characters are required** (`#err`, `role="alert"`, so it is announced), with no inline error on the field. The reason is that the baseline e2e test `validation.e2e.cjs` lines 271–275 (LMS-10 AC6) relies on that path, and baseline tests are not edited to make a new story pass. The server enforces the full rule. This is not a defect. Sprint 4+ candidate: move the short-password check inline once the baseline test is updated with the PO's agreement.
+
+### Minor (all `public/app.js`, frontend)
+
+#### m1 · Fixed (frontend) · On Add, client checks run before "required", contrary to the agreed order
+With Name empty and Password `123`, the form shows **Use at least 6 characters.** The server, following LMS-25 AC4, would answer **Name, email and password are required** first. Spec §5 says client checks follow the same order. The admin fixes the password and then gets a second, different error.
+**Fix:** run the client password check only when Name and Email are filled. Otherwise send the request so the server returns "required", or show it client-side first.
+
+#### m2 · Fixed (frontend) · Focus drops to `<body>` after Cancel and after a successful Save
+Both actions remove the form, so keyboard and screen reader users lose their place (WCAG 2.4.3 best practice).
+**Fix:** after Cancel, return focus to the button that opened the form (**Add user** or that row's **Edit**). After Save, `router()` re-renders, so focus the `h1` (`tabindex="-1"`, the pattern used elsewhere) or the same row's **Edit** button. The toast still announces the result.
+
+#### m3 · Fixed (frontend) · Long toasts vanish after 3.2 seconds
+The password-change toast is 21 words (two lines at 1280px, four lines at 375px, `edit-toast-375-light.png`), and it is removed after 3.2 s with no way to keep it. Screen readers get it from the live region, but sighted users who read slowly may miss what happened to the user's sessions. This is close to WCAG 2.2.1.
+**Fix:** in `toast()`, scale the timeout with length, for example `Math.max(3200, msg.length * 60)` (about 7 s for this message). Hover and focus pausing can wait.
+
+#### m4 · Fixed (frontend) · The People table still shows raw role values
+The table shows `admin` and `learner`, but the form now shows **Admin** and **Learner**.
+**Fix:** use `ROLE_LABELS` in the Role column (and on the person page) so one role reads the same everywhere.
+
+#### m5 · Fixed (frontend) · The locked-user toast repeats the full name
+The toast reads "Password changed. Lou Locked is unlocked. Lou Locked is signed out everywhere, and any reset link you sent them no longer works." It follows my spec literally, but it reads badly.
+**New copy:** **Password changed. {Name} is unlocked and signed out everywhere, and any reset link you sent them no longer works.** The unlocked-free version is unchanged. I will update `LMS-17-18-25-user-forms.md` §4 to match when the frontend changes it.
+
+### Noted, not a finding
+- When the password error shows on Add, the hint "At least 6 characters." stays under "Use at least 6 characters." This is near-duplicate text. On Edit, the hint also says "Leave empty to keep the current password.", which is still useful, so both are kept. This is unlike LMS-16 m7, where the hint added nothing.
+
+---
+
+## T9 · LMS-22: "No length set" badge in the course builder (frontend T8)
+
+Task: T9 · Date: 2026-12-22 · Spec: `LMS-22-no-length-badge.md` · Code: commit `6b9428b` plus the uncommitted `public/app.js` in the working tree
+
+### Summary
+
+| Severity | Found | Fixed in this review (CSS) | Open |
+|---|---|---|---|
+| Blocker | 0 | 0 | 0 |
+| Major | 1 | 0 (M1 fixed by frontend after the review) | 0 |
+| Minor | 2 | 0 (both fixed by frontend after the review) | 0 |
+
+**The LMS-22 build itself matches the spec at 1280px and 375px in light and dark mode.** That covers the badge, the summary alert, **Set length**, focus going into Duration, focus coming back on Cancel, h:mm:ss lengths, wrapping and no full page reload. The one Major is older than this sprint: the builder route has no staff check in the browser, so a learner who types `#/admin/course/:id` sees the builder, badges included. LMS-22 AC3 ("A learner never sees it in the builder") therefore holds only for learners who use the menus. The server blocks every write and leaks nothing, so this is a UX and acceptance issue, not a security one. No CSS fix was needed: `.item-text { flex:1; min-width:0; overflow-wrap:anywhere }` already makes long titles wrap.
+
+### How this was tested
+- Temp-DB server on port 3983 with the cleanup trap. Lessons: 270 s, 3870 s, a text lesson, and two video lessons set to `duration_sec = 0` directly in the temp DB, with one long title. The DB was reset before each of the four width/theme runs.
+- Playwright (Chromium) used the e2e helpers. "No reload" was checked with a `window` marker that stayed set after each save.
+- Screenshots: `/tmp/claude-0/-home-user-learning-hub/8744f387-ccb8-595e-b4d4-36adbba8bfd9/scratchpad/t9/shots/`.
+
+### Spec conformance (all four of 1280/375 × light/dark)
+
+| Check | Result |
+|---|---|
+| Summary `#noLengthSummary`, plural and singular copy, gone at 0, not a live region | ✓ "**2 video lessons have no length.** Learners can't complete them until you set one." → "**1 video lesson has no length.** … complete it …" → removed |
+| Badge **No length set** only on video lessons with 0 s. Never on text lessons or timed videos | ✓ (2 badges, then 1, then 0) |
+| Meta `Video · 4:30` and `Video · 1:04:30` (h:mm:ss, fixes Sprint 2 m10) | ✓ |
+| **Set length** replaces **Edit**, `aria-label="Set length for {title}"`. Edit buttons are named `Edit {title}` | ✓ |
+| Set length (mouse or Enter) → focus in `#lfDuration` | ✓ |
+| Cancel (mouse or keyboard) → focus back on that row's **Set length** | ✓ |
+| Tab order in a row: **Set length** → ✕ | ✓ |
+| Save → `Lesson saved` toast, badge gone, row shows `Video · 2:05`, count updates, no full reload (AC2) | ✓ |
+| Lesson form fields now labelled (Sprint 2 M2): `lfTitle`, `lfType`, `lfVideoUrl`, `lfAttachUrl`, `lfContent`, `aria-label` on both file inputs | ✓, so **Sprint 2 M2 is fixed** |
+| Learner course page: no badge, no summary, no Set length | ✓ |
+| 375px: no sideways scroll, no row overflows (`scrollWidth − clientWidth = 0` on every row), the long title wraps and the badge sits under the meta | ✓ (`builder-375-*.png`) |
+
+### Contrast (WCAG 1.4.3, measured independently from rendered colours)
+
+| Text | Light | Dark |
+|---|---|---|
+| `.badge.warn` "No length set" (12px, weight 600) | **4.61:1** | **8.76:1** |
+| Summary alert (`--text` on `--warn-soft`, 15px) | 15.10:1 | 12.04:1 |
+
+These match the frontend's figures. The badge passes AA for small text, but only just in light mode (4.61 against 4.5): **`--warn` and `--warn-soft` must not be lightened.** The badge is a word, so colour is never the only signal.
+
+### Major
+
+#### M1 · Fixed (frontend) · Staff-only builder pages render for learners on a direct URL
+Signed in as `learner@lms.local`, opening `#/admin/course/{id}` (a course they're enrolled in) shows the full builder: the summary alert, both **No length set** badges, **Set length**, **+ Add module**, Delete and Course settings (`learner-course-*.png`). No redirect and no message. The `on()` route table has no role option, and `/admin/course/:id` doesn't check `isStaff()`. This applies to every `#/admin/*` route.
+- **Not a security hole:** the server refuses every write (learner `PUT /api/lessons/:id` → 403). `GET /api/quizzes/:id` sends a learner no `correct` field. The learner sees only lesson titles they can already see, and every write they try is refused with a 403. I did not check the message each button shows: some builder handlers have no `catch`, so a few may fail silently.
+- **Why Major:** it contradicts LMS-22 AC3 ("A learner never sees it in the builder") for anyone who follows a shared or bookmarked staff link, and the result is a page full of controls that don't work.
+- **Fix (frontend, small):** add a `staff: true` option to `on()` for `/admin/courses`, `/admin/course/:id`, `/admin/quiz/:id` (and the coming `/admin/paths` routes). In `router()`, a non-staff user is sent to `#/dashboard` with the toast **You don't have access to that page.** QA can cover this in the LMS-22 e2e test (learner → `#/admin/course/:id` → dashboard, no badge). The PO decides whether LMS-22 is accepted with M1 open or whether the guard goes into LMS-22.
+
+### Minor
+
+#### m1 · Fixed (frontend) · Focus drops to `<body>` after **Save lesson**
+`router()` re-renders the builder, so keyboard users lose their place right after fixing a lesson. This is the same pattern as T6 m2.
+**Fix:** after the re-render, focus the saved lesson's row button (`[data-editl="{id}"]`, which is now **Edit**). Because the button has an accessible name, "Edit Legacy two" also confirms which row was fixed.
+
+#### m2 · Fixed (frontend) · The delete buttons are named only "✕"
+Every lesson and quiz row has `<button class="btn sm danger">✕</button>`, which screen readers read as "multiplication x" or "times", with no object. Spec §6 puts this button straight after **Set length** in the focus order. The module title field in `.module-head` has no label either.
+**Fix:** `aria-label="Delete {lesson title}"` / `aria-label="Delete {quiz title}"`. For the module field: `aria-label="Module {n} title"`.
+
+### Noted, not a finding
+- In this run, reading the length from the video failed ("Couldn't read the length from this video. Enter it yourself."). The e2e helpers' network stubbing has changed in this branch, and the seed host video wasn't served. The failure message, the empty field and the kept focus all behave as LMS-16 specifies. The successful read was verified in Sprint 2 T21.
+
+---
+
+## T15 · LMS-6: Questions per attempt and randomised quizzes (frontend T14)
+
+Task: T15 · Date: 2026-12-22 · Spec: `LMS-6-question-bank.md` · Code: commit `6b9428b` plus the uncommitted `public/app.js` in the working tree
+
+### Summary
+
+| Severity | Found | Fixed in this review (CSS) | Open |
+|---|---|---|---|
+| Blocker | 0 | 0 | 0 |
+| Major | 2 | 0 | 2 (**M2**, **M3**, both pre-existing, `public/app.js`) |
+| Minor | 1 | 0 | 1 (`public/app.js`) |
+| Accepted deviation | 2 | n/a | n/a |
+
+**Everything LMS-6 built matches the spec at 1280px and 375px in light and dark mode.** That covers the editor field and its hint states, the errors, the busy Save, the learner intro, resume with the started time and time left, the taking screen and the review of only the drawn set. Both Majors are older than this sprint, but they sit on screens this story changes:
+- **M2:** the **Add question** form, which builds the pool, has no programmatic labels.
+- **M3:** the review screen marks the correct answer by colour alone.
+
+Each fix is small. No CSS change was needed.
+
+### How this was tested
+- Temp-DB server on port 3980 with the cleanup trap. For each width/theme run: a new course and a quiz with **6 questions**, pass mark 50%, a **10-minute time limit**, Shuffle off, and Questions per attempt set to **4** through the UI. The learner is enrolled.
+- Learner flow: start, answer one, leave the page, come back, **Resume**, answer two in total, submit with two unanswered.
+- The server 400 is real: `page.route` rewrote `draw_count` to 99 and the real server answered.
+- Screenshots: `/tmp/claude-0/-home-user-learning-hub/8744f387-ccb8-595e-b4d4-36adbba8bfd9/scratchpad/t15/shots/`.
+
+### Spec conformance (all four of 1280/375 × light/dark)
+
+| Check | Result |
+|---|---|
+| Settings card: every field labelled (`qsTitle`, `qsPass`, `qsAttempts`, `qsTime`, `qsDraw`, `qsDesc`; Shuffle wrapped in its label) | ✓ |
+| `getByLabel('Questions per attempt')`, `aria-describedby="qsDrawHint"` | ✓ |
+| Hint `0` / empty | ✓ "**All 6 questions, every attempt.** Each attempt draws this many questions at random. Leave 0 to ask all 6." |
+| Hint `4` | ✓ "**4 of 6 questions per attempt, drawn at random.**" + the AC8 sentence |
+| Hint `2` (fewer than 3) | ✓ adds "With so few questions, scores vary a lot between attempts." |
+| Hint `6` (= pool) | ✓ "**All 6 questions, in a new order each attempt if Shuffle is on.** Leave 0 to ask all 6." |
+| Hint `9` (above pool; non-error, pool shrank) | ✓ "**Set to 9, but the pool has only 6. Each attempt asks all 6.**" |
+| Client errors `2.5`, `-1` → **Enter a whole number, or 0 for all questions.**; `9` → **This quiz has only 6 questions. Enter 6 or fewer, or 0 for all.** | ✓ `aria-invalid`, `qsDrawErr qsDrawHint` (error first), focus on the field, cleared on input |
+| Server 400 inline, value kept | ✓ "Questions per attempt must be between 1 and 6 (or 0 for all)" |
+| **Save settings** → **Saving…** (disabled) → `Saved` toast; heading becomes **Questions in the pool (6)** | ✓ |
+| Learner intro | ✓ stat **4 / Questions per attempt**, "You'll answer 4 questions picked at random from 6. Each attempt picks a new set." |
+| Resume | ✓ **Resume assessment** + "You started this attempt on Dec 22, 2026, 2:38 PM. Resume to carry on with the same questions. Time left: 9:59." Same 4 questions after resume, timer continues from the original deadline |
+| Focus after Start and after Resume | ✓ the quiz `h1` (`tabindex="-1"`) |
+| Taking | ✓ one `<fieldset>` per question, legend "Question i of 4", `#quizProgress` "1 of 4 answered" updates on change (not a live region) |
+| Unanswered confirm | ✓ "2 of 4 questions are unanswered. Submit anyway?" |
+| Result and review | ✓ "You scored 50% (2/4 points)", "Review: the 4 questions in this attempt", exactly 4 cards (the drawn ones), emoji `aria-hidden` + sr-only **Correct.** / **Incorrect.** |
+| 375px: no sideways scroll on the editor, intro, taking or review screens | ✓ |
+
+### Contrast (WCAG 1.4.3, measured)
+
+| Text | Light | Dark |
+|---|---|---|
+| Draw hint, legend (`--muted` on `--surface`, 13.6px) | 5.34:1 | 6.72:1 |
+| Draw error (`--bad`) | 6.47:1 | 6.29:1 |
+| Intro line, resume line, `#quizProgress` (`--muted` on `--bg`) | 4.99:1 | 7.29:1 |
+
+All pass AA.
+
+### Accepted deviations (frontend's choices, accepted here)
+
+**D2 · ACCEPTED · `#qsDraw` uses `step="any"` with no `min` or `max`.** With `min`, `max` or `step="1"`, Chromium blocks the submit with its own tooltip ("Value must be greater than or equal to 0"). That tooltip is not the inline error, isn't linked by `aria-describedby`, and differs between browsers. Without them, `2.5`, `-1` and `9` all reach the spec's inline errors (verified). The spin buttons still step by 1, and `inputmode="numeric"` still gives a number keypad.
+
+**D3 · ACCEPTED · Visible `<legend>` "Question i of k" instead of an sr-only legend plus a duplicate visible span.** It is better than my spec: one element, read once, with the same visible text. See m1 for a follow-up on the group's name.
+
+### Major
+
+#### M2 · OPEN (frontend, pre-existing) · The **Add question** form has no programmatic labels (WCAG 1.3.1, 4.1.2)
+On the same editor page, the form that builds the pool has `<label>Question</label><input name="text">` with no `for`/`id`, and the same for **Type**, **Points** and **Explanation**. The four option inputs have only placeholders ("Option 1"). The radios and checkboxes that mark the correct answer have **no name at all**, so a screen reader user cannot tell which option they're marking as correct. This is the same defect class as Sprint 2 M2 (the lesson form, now fixed). LMS-6 makes the pool the centre of the feature, so this form is now on the main path for instructors.
+**Fix:**
+- Add `for`/`id` pairs: `nqText`, `nqType`, `nqPoints`, `nqExpl`.
+- Each option: `<input aria-label="Option {i}">`.
+- Each correct-marker: `aria-label="Option {i} is correct"`.
+- Wrap the options in `<fieldset><legend>Options (tick the correct one)</legend>`. The True/False radios already sit inside their labels.
+
+#### M3 · OPEN (frontend, pre-existing) · In the review, the correct answer is shown by colour alone (WCAG 1.4.1)
+After a pass, the correct option of a question the learner got wrong or skipped is marked only by the green `.option.correct` border and background ("○ Right", `review-375-dark.png`, questions 3 and 4). A wrong choice is "●" plus red. The ● / ○ symbols show what was chosen, but nothing in text says which option is correct. The sr-only **Correct./Incorrect.** added in this story covers the question, not the option. LMS-6 AC9 puts this screen in scope.
+**Fix:** inside each option, add a visible word badge after the text: `<span class="badge ok">Correct answer</span>` on correct options (only when `r.passed`, as today), and `<span class="badge">Your answer</span>` on chosen options. Badge contrast is already AA (ok 4.85:1 light).
+
+### Minor
+
+#### m1 · OPEN (frontend) · The question group's name doesn't include the question
+With the visible legend (D3), each `<fieldset>` is named "Question 1 of 4". The question text is in an `<h3>` inside the fieldset but outside the legend. Screen reader users who Tab between options hear "Question 1 of 4, group, Right, radio button 1 of 2" and never the question itself, unless they browse.
+**Fix:** move the question text into the legend and keep the look. Use `<legend><span class="muted small">Question 1 of 4</span><span class="q-text">{text} <span class="muted small">(1 pt)</span></span></legend>`, styled as today's `h3` (`display:block; font-weight:600`). Drop the separate `h3`, or keep it `aria-hidden`.
+
+### Not checked here (QA)
+- Randomness of the draw: in each run the drawn set differed, for example q12–q15, then q17/q19/q20/q21. The 20-attempt rule (AC5) is a server test.
+- A time limit expiring while the learner is away: the code submits on resume with the existing "Time is up" toast. I did not wait the 10 minutes.

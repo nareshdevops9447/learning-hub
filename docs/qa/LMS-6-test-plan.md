@@ -86,7 +86,7 @@ Fixture: published course with quiz **Q10** (10 questions q1..q10, 1 point each 
 ## Ambiguities / flags
 1. **Empty-pool message.** For a quiz with no questions the exact 400 is `Questions per attempt must be between 1 and 0 (or 0 for all)`. Odd, but fixed by answer 1; the UI shows its own text ("Add questions first."). PO/UX to accept or reword.
 2. **AC2 wording vs answer 1.** The AC writes the message as `…between 1 and <number of questions>` followed by "(or 0 for all)"; answer 1 fixes the exact string as `MSG(n)`. Tests use answer 1.
-3. **Pre-existing robustness gap (not new in LMS-6):** in `POST /api/attempts/:id/submit`, `(answers[q.id] || []).map(...)` throws on a non-array value such as `"1"`, which gives a 500. The robustness test will expose it; if it fails it is filed as a Minor bug on the submit route, not an LMS-6 acceptance blocker unless the PO decides otherwise.
+3. **Pre-existing robustness gap (not new in LMS-6):** in `POST /api/attempts/:id/submit`, `(answers[q.id] || []).map(...)` throws on a non-array value such as `"1"`, which gives a 500. Confirmed and filed as **BUG-6** (Minor, `docs/qa/bugs.md`). It is not an LMS-6 acceptance blocker unless the PO decides otherwise.
 4. `draw_count = n` with `shuffle = 0` returns all questions in quiz order, like `draw_count = 0`, except that `question_ids` is stored. Not a defect.
 5. AC5 ("at least 2 different sets in 20 attempts") is a weak property: a draw fixed per attempt number would pass. Real uniformity is proven only by the seeded unit tests plus the mutation check.
 

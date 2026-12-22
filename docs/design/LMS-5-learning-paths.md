@@ -63,7 +63,7 @@ Rationale: managers can assign (AC3) and see their team's progress (AC4), but th
 | Title blank or spaces only | Title | **Enter a title for the path.** |
 | No courses | Courses (focus goes to `#pfAdd`) | **Add at least one course.** |
 | Server 400 about title | Title | server text as is |
-| Server 400 about courses (unknown, unpublished, duplicate) | Courses | server text as is, e.g. *Course 7 is not published* |
+| Server 400 about courses (unknown, unpublished, duplicate) | Courses | server text as is, e.g. *Only published courses can be added: 7* |
 | Other errors | toast | server text |
 
 The course list error sits under the `<ol>`. `aria-describedby` goes on `#pfAdd` (the fieldset can't take `aria-invalid`). The `<fieldset>` also gets `aria-describedby="pfCoursesErr"`.
@@ -140,7 +140,7 @@ Verification code: {CODE} · verify at {origin}/#/certificate/{CODE}
 |---|---|---|---|---|
 | Learning paths (staff) | existing route behaviour | "No learning paths yet…" | toast | learner/manager opening `#/admin/paths`: existing 403 toast and redirect to dashboard |
 | Path form | — | course list empty: `<p class="muted small">No courses yet. Add one below.</p>` | inline (2.2) | — |
-| Path page | — | no published courses left: **This path has no published courses right now.** (no progress card) | 404: **This path no longer exists.** + link back | learner not assigned: 403 → **You don't have access to this path.** |
+| Path page | — | no published courses left: **This path has no published courses right now.** (no progress card) | 404 (unknown id, or a learner it isn't assigned to, per ADR-0007): **This path doesn't exist or isn't assigned to you.** + link back to **My paths** | learner not assigned: same 404 as above (there is no separate 403 message, so a learner can't tell whether a path exists) |
 | My paths | — | "No learning paths assigned to you yet…" | toast | — |
 | Certificate | — | — | "Certificate not found" | public |
 

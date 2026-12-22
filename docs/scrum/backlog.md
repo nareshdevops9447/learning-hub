@@ -85,6 +85,41 @@ Also unchanged: past due dates are accepted and shown overdue at once (decided 2
 
 *Older text below this box was written before the tech-lead estimates; where it disagrees with the box (totals, spare capacity, LMS-19 as committed, LMS-5a 5 points, LMS-25 1 point with AC5), the box wins.*
 
+### Sprint 3 acceptance log and PO decisions (2026-12-22)
+**Accepted (per story, as each passes QA; retro action 5): LMS-18, LMS-17, LMS-25, LMS-19, with one remaining condition.**
+Evidence: QA verdict "Ready for PO acceptance" for the four stories as reported by the orchestrator (QA bug log `docs/qa/bugs.md`; I could not find a separate verdict line in `docs/qa/`, so this rests on the orchestrator's report); orchestrator re-runs `npm test` 293/293 three times and the baseline test files are byte-identical to Sprint 2 (`git diff` against `1a2d951` empty); UX review T6 has 0 Blocker and 0 Major with its 5 minors fixed. I read the named tests rather than only the reports:
+| Story | Pts | Verdict | Evidence by criterion (named tests) |
+|---|---|---|---|
+| LMS-18 | 1 | Accepted | AC1: `test/reset-links.test.js` "LMS-18 AC1" (cancel, new password works) and the used-links-kept test; AC2: "LMS-18 AC2" for each of absent, `""`, `null`; AC3: "LMS-18 AC3"; AC4: "LMS-18 AC4" fault-injection rollback (stronger than the review-only criterion); UI: `account-security.e2e.cjs` "LMS-18: saving signs the user out, cancels the reset link, and shows the exact toast" and the warning tests at 375px light/dark. |
+| LMS-17 | 1 | Accepted | AC1 and AC3: `test/user-validation.test.js` "AC1: POST /api/users with password ..." and "AC3: password ... keeps the required message"; AC2: "AC2: a password of exactly 6 characters ..."; AC4: e2e "LMS-17 AC4" (client error with no request; real server 400 inline), plus the Edit-user and 6-character UI tests. |
+| LMS-25 | 1 | Accepted | AC1: "AC1: POST ... with role" and "PUT ... saves no field of the body"; AC2: "every valid role is accepted" and the 403 test; AC3 and the added AC4: "POST returns the first failing check in order" and "PUT returns the password error before the role error"; UI: e2e "LMS-25 ..." (labels, inline error on the select, 375px). `manager_id` (old AC5) is not built, as decided (LMS-38). |
+| LMS-19 | 1 | Accepted | AC1: "AC1: a whitespace-only password ... is refused on all four routes and nothing is saved" and the non-string test; AC2: "surrounding spaces are kept exactly as sent on all four routes"; AC3: e2e "LMS-19 AC3" for register and reset (link stays usable) and Add/Edit user. |
+Points: LMS-18, 17, 25 burn 3 of the committed 20; **LMS-19 (the 1-point stretch) is delivered**, so it counts toward velocity.
+**Accepted deviation (LMS-19 AC3, register form only):** the register form blocks only a whitespace-only password inline; a short non-blank password is sent to the server and shown in the form-level alert. Reason: a baseline test (`test/e2e/validation.e2e.cjs` lines 271 to 275) relies on that behaviour and may not be edited. Server rules are unaffected. Documented here; no change to the story.
+**Remaining condition (not a rejection):** the tech-lead final review T28 (Definition of Done #3) at sprint end has no open Blocker or Major finding for these four stories. Until then they are "Accepted" per story and the sprint is not closed. Also still needed: README and `CHANGELOG.md` entries for the new 400 messages (DoD #6, devops at sprint close).
+
+**PO decisions on QA's ambiguities (these amend the stories; the stories' wording below is the original, this list wins)**
+| # | Question | Decision | Code or UX change? |
+|---|---|---|---|
+| 1 | Passwords counted in UTF-16 code units (`"😀😀😀"` passes 6) | **Accept and document.** "Characters" means JavaScript string length; no strength rules (A8). | None; README note (devops). |
+| 2 | `PUT /api/users/:id` ignores `email` (LMS-25 AC4 wording names email) | **Intended.** Email can only be set on `POST`; `PUT` neither validates nor saves it (the Edit form shows it disabled). LMS-25 AC4's order "required, email, password, role" applies to `POST`; on `PUT` it is password, then role. | None; wording clarified here. |
+| 3 | 404 vs validation order on `PUT`/`DELETE` | **404 first** for every `PUT`/`DELETE`/`assign` route that names an id (LMS-9, LMS-25, LMS-5a paths): an unknown id never reveals validation rules. | None (already built that way). |
+| 4 | User `name` is presence-only (`"   "`, `123` pass) | **Accept for Sprint 3; defer.** Logged as LMS-45 (Could, 1): reject a non-string or blank name on create and edit. | None now. |
+| 5 | Very long passwords up to the 2 MB body limit | **Defer** (no data harm, no 500, bounded time per QA). Logged as LMS-46 (Should, 1): cap a password at 1024 UTF-16 code units on all four routes with 400 `Password must be at most 1024 characters`; first in line for Sprint 4 Track S or any spare capacity. Sprint 3 is full. | None now. |
+| 6 | Unassigned learner opens a path page: ADR-0007 says 404, UX says 403 | **Follow the ADR: 404 `Path not found`.** Ids must not leak. The UI shows a not-available state for that 404. | **UX:** `ux-designer` edits `docs/design/LMS-5-learning-paths.md`: replace the 403 row and copy with the 404 copy `This path doesn't exist or isn't assigned to you.` (the "no longer exists" copy is not used). **Frontend:** `frontend-developer`, `public/app.js` path page, shows that copy on 404; one e2e line (QA, `test/e2e/` paths file). |
+| 7 | Error text for an unpublished course in a path | **The server's ADR string is the text:** `Only published courses can be added: 7` (shown as is). The UX example "Course 7 is not published" is wrong. | **UX:** `ux-designer` corrects the example in `docs/design/LMS-5-learning-paths.md`. No code. |
+| 8 | LMS-5a AC5 "left out of the list" vs staff seeing Draft | **"Left out" applies to learners and managers only.** Staff still see the course in the builder, marked Draft; the average of a path counts published courses only for everyone. | None (already built per QA plan). |
+| 9 | Path progress rounding at .5 | **Round half up** (33.5 gives 34), to a whole percent (LMS-5a AC4 stays 0 to 100). | None if already built; QA's test pins it. |
+| 10 | Deleting a user and path certificates | **Intended:** deleting a user cascades their path certificates exactly as it cascades course certificates; a deleted learner's certificate stops verifying. Documented in LMS-5b (README, devops). | None. |
+| 11 | LMS-6 message for a quiz with no questions (`Questions per attempt must be between 1 and 0 (or 0 for all)`) | **Accept as is.** It is an API-only message (the UI shows `Add questions first.`); the exact `MSG(n)` string stays fixed so the pinned tests hold. | None. |
+| 12 | LMS-6 AC5 ("at least 2 different sets in 20 attempts") is weak; `draw_count = n` with `shuffle = 0` keeps quiz order | **Accept.** Uniformity is proven by the seeded unit tests and the mutation check; the order rule is A3. | None. |
+| 13 | LMS-22: does a learner see the badge in the course outline? | **No.** The badge is builder-only; the learner already has the LMS-16 notice on the lesson. | Confirm only: frontend checks `itemMeta()` does not leak the badge (QA has a test). |
+| 14 | LMS-5 inactive users can be assigned a path | **Accept** (same as `POST /api/enrollments`). | None. |
+| 15 | LMS-22 non-integer legacy `duration_sec` shows no badge | **Accept** (consistent with the server rule; legacy values only). | None. |
+**Small tasks to dispatch from these decisions:** (a) `ux-designer`, `docs/design/LMS-5-learning-paths.md` only: items 6 and 7; (b) `frontend-developer`, `public/app.js` (path page 404 state): item 6, must follow the one-writer rule on `app.js`; (c) `qa-engineer`, the paths e2e file: one assertion for the 404 copy; (d) `devops-engineer`, README and `CHANGELOG.md`: items 1, 2 and 10 as notes. No new server code is required by these decisions.
+
+**BUG-6 decision (quiz submit returns 500 when an answer is not an array): FIX IN SPRINT 3, folded into LMS-6; capacity impact none.** It is Minor and crafted-request only, but it sits in the same route that LMS-6 AC4 already changes (`POST /api/attempts/:id/submit`), the fix is a few lines, and QA's regression test is already planned in `test/quiz-draw.test.js`. Rule: `answers` must be a plain object whose values are arrays of integers; a non-array value (string, object, number) returns 400 `Answers must be lists of option numbers`, nothing is graded, and the attempt stays open (a `null` or missing answer for a question still means "no answer"). Owner: `backend-developer`, `server/server.js` (the submit route), inside the LMS-6 task; the tech lead absorbs the effort in the LMS-6 estimate of 5 and tells me if it needs more than 0.5 point, in which case LMS-19's delivered point covers it and the commitment of 20 stays. LMS-6 acceptance requires BUG-6 closed with that test.
+
 ### Original proposed plan (kept for history) · committed 18 points
 **Proposed Sprint 3 goal:** Close the remaining account-security gaps (no stale reset links, no weak or whitespace-only passwords, no invalid roles), make missing video lengths visible to staff, and give instructors and admins randomised quizzes plus learning paths with a path certificate, without weakening any existing security or data-integrity rule.
 
@@ -717,7 +752,7 @@ A possible fill without LMS-4: LMS-18 + LMS-17 + LMS-25 + LMS-22 (4) + LMS-6 (5)
 - **Notes / out of scope:** Design: ADR-0004 (finding a, Vimeo facts from the vendor's own SDK README, so no sourcing condition). Depends on LMS-16, and on LMS-4a for the adapter, the URL parser and the editor duration field. If the stakeholder chooses Vimeo first, those shared parts plus the server criteria (LMS-4a AC2 to AC5 for Vimeo) move here and the tech lead re-estimates. Vimeo limits that are accepted: speed changes may be disabled by the video owner or need a PRO account, and `ended` does not fire when loop is on. Cut scope: see the Won't list in LMS-4.
 
 ### LMS-17: Enforce the 6-character password minimum when an admin creates a user
-- **Type:** Bug · **Priority:** Should · **Estimate:** 1 (confirmed by the tech lead, Sprint 3 planning 2026-12-22) · **Status:** Ready (Sprint 3 plan, item 2; runs after LMS-18, before LMS-25)
+- **Type:** Bug · **Priority:** Should · **Estimate:** 1 (confirmed by the tech lead, Sprint 3 planning 2026-12-22) · **Status:** Accepted (PO, 2026-12-22; condition: tech-lead final review T28)
 - **As an** admin / L&D **I want** the same password minimum on every path that sets a password **so that** no account starts with a password weaker than the one self-registration allows.
 - **Acceptance criteria**
   1. Given an admin, When `POST /api/users` is called with a non-empty `password` shorter than 6 characters (e.g. `"12345"`), or with a non-string password (`123456`, `true`, `["abcdef"]`, `{}`), Then it returns 400 `Password must be at least 6 characters` and no user is created.
@@ -750,7 +785,7 @@ A possible fill without LMS-4: LMS-18 + LMS-17 + LMS-25 + LMS-22 (4) + LMS-6 (5)
   - **Risk:** none new. `test/users.test.js` (LMS-9/10 baseline) is not edited.
 
 ### LMS-18: An admin password change cancels the user's outstanding reset links
-- **Type:** Story · **Priority:** Should · **Estimate:** 1 (confirmed by the tech lead, Sprint 3 planning 2026-12-22) · **Status:** Ready (Sprint 3 plan, item 1, runs first; stakeholder priority 1, 2026-12-22)
+- **Type:** Story · **Priority:** Should · **Estimate:** 1 (confirmed by the tech lead, Sprint 3 planning 2026-12-22) · **Status:** Accepted (PO, 2026-12-22; see "Sprint 3 acceptance log"; condition: tech-lead final review T28)
 - **As an** admin **I want** setting a user's password to cancel any reset link I issued earlier **so that** a link sent before an account was compromised (or sent to the wrong person) cannot undo the new password.
 - **Acceptance criteria**
   1. Given a user with an unused, unexpired reset link, When an admin sets their password with `PUT /api/users/:id` (`{ "password": "<6+ chars>" }`), Then `POST /api/auth/reset/check` and `POST /api/auth/reset` with that link's token both return 400 `Invalid or expired reset link`, and the admin's new password still works.
@@ -766,7 +801,7 @@ A possible fill without LMS-4: LMS-18 + LMS-17 + LMS-25 + LMS-22 (4) + LMS-6 (5)
   - **Risk:** none. `test/auth.test.js` and `test/users.test.js` (baseline) are not edited.
 
 ### LMS-19: Reject passwords that are only spaces
-- **Type:** Story · **Priority:** Could · **Estimate:** 1 (confirmed by the tech lead, Sprint 3 planning 2026-12-22) · **Status:** Ready (Sprint 3 plan, item 4, runs last of the four user-route items; promoted from Could because it edits the same routes as LMS-17/18/25)
+- **Type:** Story · **Priority:** Could · **Estimate:** 1 (confirmed by the tech lead, Sprint 3 planning 2026-12-22) · **Status:** Accepted (PO, 2026-12-22, delivered as the Sprint 3 stretch; condition: tech-lead final review T28; accepted deviation: register form blocks only whitespace-only passwords inline)
 - **As an** admin / L&D **I want** whitespace-only passwords rejected **so that** nobody can set a password of six spaces that only looks valid.
 - **Acceptance criteria**
   1. Given `POST /api/auth/register`, `POST /api/users`, `PUT /api/users/:id` or `POST /api/auth/reset`, When the password is 6 or more characters but contains only whitespace (e.g. `"      "`, tabs, or a mix), Then it returns 400 with that endpoint's existing short-password message and nothing is saved (for reset, the token stays usable).
@@ -830,7 +865,7 @@ A possible fill without LMS-4: LMS-18 + LMS-17 + LMS-25 + LMS-22 (4) + LMS-6 (5)
 - **Notes / out of scope:** Test-only change, no product code. Owner: qa-engineer.
 
 ### LMS-25: Validate the role on user create and edit
-- **Type:** Bug · **Severity:** Minor · **Priority:** Should · **Estimate:** **1** (the tech lead proposed 2 with the `manager_id` check; the PO **declined AC5** on 2026-12-22, so the estimate returns to 1 as the tech lead's note allows; he re-confirms, and the role select's inline error and readable labels from the UX spec stay in scope) · **Status:** Ready (Sprint 3 committed, item 3; source tech review i5)
+- **Type:** Bug · **Severity:** Minor · **Priority:** Should · **Estimate:** **1** (the tech lead proposed 2 with the `manager_id` check; the PO **declined AC5** on 2026-12-22, so the estimate returns to 1 as the tech lead's note allows; he re-confirms, and the role select's inline error and readable labels from the UX spec stay in scope) · **Status:** Accepted (PO, 2026-12-22; condition: tech-lead final review T28; AC4 order applies to POST, PUT is password then role)
 - **PO decision on proposed AC5 (`manager_id` check on create and edit): DECLINED, 2026-12-22.** Reason: it is not "role validation" (the stakeholder's wording), it adds a new 400 message and rules (unknown id, self, string ids, role of the manager) that need their own criteria and decisions, and Sprint 3 is over capacity. It is logged as **LMS-38** (Could, Ready later). Ignore the "proposed AC5" bullets and the `manager_id` steps in the tech-lead design block below; the validation order is required, email, password, role.
 - **As an** admin **I want** an invalid role rejected with a clear message **so that** a typo or a crafted request never ends in a server error or a half-saved user.
 - **Acceptance criteria**
@@ -1242,6 +1277,20 @@ Total approved-in-principle work is about 28 points (Track S 8 + 5 conditional, 
 - **Type:** Bug · **Severity:** Minor · **Priority:** Could · **Estimate:** 1 (rough; tech lead's design for it is in the LMS-25 block) · **Status:** New (split off LMS-25 AC5 on 2026-12-22; not in Sprint 3)
 - **As an** admin **I want** an invalid manager rejected when I create or edit a user **so that** nobody ends up reporting to a missing user or to themselves.
 - **Acceptance criteria (draft):** Given `POST /api/users` or `PUT /api/users/:id` with a `manager_id` that is an unknown user id, the user's own id, or a non-integer such as `"5"`, Then it returns 400 with a specific message and nothing is saved; a valid id, `null` or an omitted field behaves as today. The tech lead's draft criteria and tests from the LMS-25 design block are the starting point; open choices (must the manager have role manager or admin?) are decided when the story is refined.
+
+### LMS-45: Validate the user name on create and edit
+- **Type:** Bug · **Severity:** Minor · **Priority:** Could · **Estimate:** 1 (rough) · **Status:** New (from QA ambiguity, 2026-12-22; not in Sprint 3)
+- **As an** admin **I want** a blank or non-string name rejected **so that** no user appears with an empty or numeric name.
+- **Acceptance criteria (draft):** Given `POST /api/auth/register`, `POST /api/users` or `PUT /api/users/:id` with a `name` that is not a string or is blank after trimming, Then it returns 400 with a specific message and nothing is saved; a valid name is stored as today. Message and trimming rule are set when refined.
+
+### LMS-46: Cap the password length
+- **Type:** Tech debt · **Priority:** Should · **Estimate:** 1 (rough) · **Status:** Ready (from QA ambiguity, 2026-12-22; first spare capacity or Sprint 4 Track S)
+- **As an** admin **I want** an upper limit on password length **so that** a huge password cannot be used to waste server time or memory.
+- **Acceptance criteria**
+  1. Given `POST /api/auth/register`, `POST /api/users`, `PUT /api/users/:id` or `POST /api/auth/reset` with a password longer than 1024 UTF-16 code units, Then it returns 400 `Password must be at most 1024 characters`, nothing is saved, and (for reset) the token stays usable.
+  2. Given a password of exactly 1024 code units, Then it is accepted and works to log in.
+  3. Given the order of checks, Then the length cap follows the existing password checks (after the 6-character minimum and the whitespace rule).
+  4. Given the UI forms, Then the same message appears inline (LMS-17 pattern); existing tests stay green.
 
 ### LMS-37: Shared question bank across quizzes
 - **Type:** Story · **Priority:** Could · **Estimate:** 5 (rough) · **Status:** New (outline only; split off LMS-6 under assumption A1)

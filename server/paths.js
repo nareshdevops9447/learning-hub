@@ -1,10 +1,73 @@
 // LMS-5a / ADR-0007: learning paths (ordered published courses, assignment, progress computed on read).
 // Literal SQL only: sets of ids are bound as one JSON array through json_each(?) (the m1 guard has no allow-list for this file).
+import crypto from 'node:crypto';
 import { db, tx } from './db.js';
 
 const MAX_COURSES = 50;
 const MAX_TITLE = 120;
 const MAX_DESC = 2000;
+
+/** Every course of the path in order with the user's enrolment (not enrolled: progress 0). */
+const courseRows = (pathId, userId) => db.prepare(`
+  SELECT c.id, c.title, c.published, pc.position, e.id AS enrollment_id,
+         COALESCE(e.progress, 0) AS progress, e.completed_at, e.due_date
+  FROM path_courses pc JOIN courses c ON c.id = pc.course_id
+  LEFT JOIN enrollments e ON e.course_id = c.id AND e.user_id = ?
+  WHERE pc.path_id = ? ORDER BY pc.position`).all(userId, pathId);
+
+/** Progress over the published courses only; complete needs at least one and all of them completed. */
+function summarise(rows) {
+  const live = rows.filter(r => r.published);
+  const progress = live.length ? Math.round(live.reduce((n, r) => n + r.progress, 0) / live.length) : 0;
+  return { course_count: live.length, progress, completed: live.length > 0 && live.every(r => r.completed_at) };
+}
+
+
+/** The path's published courses as a snapshot for the certificate. */
+const snapshot = (rows) => JSON.stringify(rows.filter(r => r.published).map(r => ({ id: r.id, title: r.title })));
+
+/** Issues the certificate for one assigned user and path if the path is complete and none exists. Joins the caller's
+ *  transaction (ADR-0007 section 6). INSERT OR IGNORE plus UNIQUE (user_id, path_id) makes it idempotent. */
+function issueOne(userId, path) {
+  const rows = courseRows(path.id, userId);
+  if (!summarise(rows).completed) return;
+  db.prepare('INSERT OR IGNORE INTO path_certificates (user_id, path_id, path_title, courses, code) VALUES (?,?,?,?,?)')
+    .run(userId, path.id, path.title, snapshot(rows), 'P' + crypto.randomBytes(6).toString('hex').toUpperCase());
+}
+
+/** For every path assigned to the user that has no certificate yet (and contains courseId, if given). */
+export function issuePathCertificates(userId, courseId = null) {
+  const paths = db.prepare(`SELECT p.* FROM path_assignments pa JOIN paths p ON p.id = pa.path_id
+    WHERE pa.user_id = ? AND NOT EXISTS (SELECT 1 FROM path_certificates pc WHERE pc.path_id = p.id AND pc.user_id = pa.user_id)
+      AND (? IS NULL OR EXISTS (SELECT 1 FROM path_courses c WHERE c.path_id = p.id AND c.course_id = ?))`).all(userId, courseId, courseId);
+  for (const path of paths) issueOne(userId, path);
+}
+
+const issueForAssignees = (path) => {
+  for (const { user_id } of db.prepare('SELECT user_id FROM path_assignments WHERE path_id = ?').all(path.id)) issueOne(user_id, path);
+};
+
+/** Runs `change` (the course update or delete) and then issues certificates for the assignees of every path that holds
+ *  the course, all in one transaction. The paths are read first because deleting a course drops it from path_courses. */
+export function onCourseChanged(courseId, change) {
+  return tx(() => {
+    const paths = db.prepare('SELECT p.* FROM path_courses pc JOIN paths p ON p.id = pc.path_id WHERE pc.course_id = ?').all(courseId);
+    const result = change();
+    for (const path of paths) issueForAssignees(path);
+    return result;
+  });
+}
+
+export const listPathCertificates = (userId) => db.prepare(`SELECT id, path_id, path_title, courses, code, issued_at
+  FROM path_certificates WHERE user_id = ? ORDER BY issued_at DESC, id DESC`).all(userId)
+  .map(r => ({ kind: 'path', ...r, courses: JSON.parse(r.courses) }));
+
+/** Public verify for an upper-cased code; null when it is not a path certificate. */
+export function verifyPathCertificate(code) {
+  const r = db.prepare(`SELECT pc.code, pc.issued_at, u.name, pc.path_title, pc.courses
+    FROM path_certificates pc JOIN users u ON u.id = pc.user_id WHERE pc.code = ?`).get(code);
+  return r ? { kind: 'path', code: r.code, issued_at: r.issued_at, name: r.name, path_title: r.path_title, courses: JSON.parse(r.courses) } : null;
+}
 
 export function mountPaths({ route, auth, roles, fail, send, readJson, isStaff, assignment, recomputeProgress }) {
   const staffOnly = roles('admin', 'instructor');
@@ -12,21 +75,6 @@ export function mountPaths({ route, auth, roles, fail, send, readJson, isStaff, 
 
   const getPath = (id) => db.prepare('SELECT * FROM paths WHERE id = ?').get(Number(id)) || fail(404, 'Path not found');
   const isAssigned = (userId, pathId) => !!db.prepare('SELECT 1 FROM path_assignments WHERE path_id = ? AND user_id = ?').get(pathId, userId);
-
-  /** Every course of the path in order with the user's enrolment (not enrolled: progress 0). */
-  const courseRows = (pathId, userId) => db.prepare(`
-    SELECT c.id, c.title, c.published, pc.position, e.id AS enrollment_id,
-           COALESCE(e.progress, 0) AS progress, e.completed_at, e.due_date
-    FROM path_courses pc JOIN courses c ON c.id = pc.course_id
-    LEFT JOIN enrollments e ON e.course_id = c.id AND e.user_id = ?
-    WHERE pc.path_id = ? ORDER BY pc.position`).all(userId, pathId);
-
-  /** Progress over the published courses only; complete needs at least one and all of them completed. */
-  function summarise(rows) {
-    const live = rows.filter(r => r.published);
-    const progress = live.length ? Math.round(live.reduce((n, r) => n + r.progress, 0) / live.length) : 0;
-    return { course_count: live.length, progress, completed: live.length > 0 && live.every(r => r.completed_at) };
-  }
 
   function teamStats(user, pathId) {
     const rows = db.prepare(`SELECT pa.user_id FROM path_assignments pa JOIN users u ON u.id = pa.user_id
@@ -121,7 +169,7 @@ export function mountPaths({ route, auth, roles, fail, send, readJson, isStaff, 
     tx(() => {
       db.prepare(`UPDATE paths SET title = ?, description = ?, updated_at = datetime('now') WHERE id = ?`)
         .run(v.title ?? path.title, v.description ?? path.description, path.id);
-      if (v.course_ids) setCourses(path.id, v.course_ids);
+      if (v.course_ids) { setCourses(path.id, v.course_ids); issueForAssignees(getPath(path.id)); }
     });
     send(res, 200, detail(getPath(path.id), req.user));
   });
@@ -147,6 +195,7 @@ export function mountPaths({ route, auth, roles, fail, send, readJson, isStaff, 
         db.prepare(`INSERT INTO path_assignments (path_id, user_id, assigned_by, due_date) VALUES (?,?,?,?)
           ON CONFLICT(path_id, user_id) DO UPDATE SET due_date = COALESCE(excluded.due_date, path_assignments.due_date)`)
           .run(path.id, uid, req.user.id, due);
+        issueOne(uid, path);
       }
     });
     send(res, 200, { ok: true, assigned: b.user_ids.length, enrolled });

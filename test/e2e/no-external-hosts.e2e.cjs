@@ -46,7 +46,9 @@ describe('LMS-42 self-hosted demo seed', () => {
       assert.match(l.video_url, /^\/demo\/[a-z-]+\.mp4$/, `${l.title}: video_url is self-hosted`);
       await page.goto(`/#/lesson/${l.id}`);
       await page.locator('#vid').waitFor();
-      await page.waitForFunction(() => { const v = document.querySelector('#vid'); return v && v.readyState >= 1 && v.duration > 0; });
+      // Metadata loaded, or the load failed (e.g. an external host the harness aborted): fail with the host, not a timeout.
+      await page.waitForFunction(() => { const v = document.querySelector('#vid'); return v && ((v.readyState >= 1 && v.duration > 0) || v.error); });
+      assert.deepEqual(nonLocal(page), [], `${l.title}: requests to non-local hosts:\n${nonLocal(page).join('\n')}`);
       const clip = await page.evaluate(async () => {
         const v = document.querySelector('#vid'); v.muted = true; await v.play();
         const t0 = v.currentTime;

@@ -197,6 +197,22 @@ input[aria-invalid="true"]:focus-visible, select[aria-invalid="true"]:focus-visi
 /* LMS-22: builder lesson rows wrap instead of widening at 375px (badge + two buttons) */
 .item-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 
-/* LMS-6: one fieldset per quiz question (named by an sr-only legend); no visual change */
+/* LMS-6: one fieldset per quiz question; its visible legend "Question i of k" names the group */
 .qset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.qset > legend { padding: 0; } .qset > legend + h3 { margin-top: .15rem; }
 #qsDrawHint strong { color: var(--text); font-weight: 600; }
+
+/* LMS-5a: learning paths (builder list, path page) */
+.pf-courses { border: 1px solid var(--border); border-radius: var(--radius); padding: .6rem .8rem .8rem; margin: 0 0 .5rem; min-width: 0; }
+.pf-courses > legend { font-size: .85rem; font-weight: 600; padding: 0 .3rem; }
+.path-courses { list-style: none; margin: 0; padding: 0; }
+.path-courses .item { padding: .55rem 0; gap: .5rem; flex-wrap: nowrap; }
+.path-courses .item:first-child { border-top: 0; }
+.pf-btns { display: flex; gap: .3rem; flex: none; }
+.path-bar { width: 100px; min-width: 80px; flex: none; }
+@media (max-width: 860px) {
+  .pf-btns .btn.sm { min-width: 40px; min-height: 40px; justify-content: center; }
+}
+@media (max-width: 480px) {
+  .module .item .path-bar { width: 64px; min-width: 64px; }
+}

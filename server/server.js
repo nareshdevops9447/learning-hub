@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { db, tx, hashPassword, verifyPassword } from './db.js';
 import { getNotifications } from './notifications.js';
-import { mountPaths } from './paths.js';
+import { mountPaths, issuePathCertificates, onCourseChanged, listPathCertificates, verifyPathCertificate } from './paths.js';
 import { drawCountError, drawIds, pickQuestions } from './quiz-draw.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -119,6 +119,7 @@ function recomputeProgress(userId, courseId) {
   if (pct === 100) {
     db.prepare('INSERT OR IGNORE INTO certificates (user_id, course_id, code) VALUES (?,?,?)')
       .run(userId, courseId, crypto.randomBytes(6).toString('hex').toUpperCase());
+    issuePathCertificates(userId, courseId); // LMS-5b: same transaction as the completion (callers wrap this in tx)
   }
   return { progress: pct, completed: done, total: flat.length, completed_at: completedAt };
 }
@@ -335,13 +336,14 @@ route('GET', '/api/courses/:id', auth, (req, res, p) => {
 });
 route('PUT', '/api/courses/:id', roles(...STAFF), async (req, res, p) => {
   const c = getCourse(p.id); const b = await readJson(req);
-  db.prepare(`UPDATE courses SET title=?, description=?, category=?, level=?, thumbnail_url=?, sequential=?, published=? WHERE id=?`)
+  onCourseChanged(c.id, () => db.prepare(`UPDATE courses SET title=?, description=?, category=?, level=?, thumbnail_url=?, sequential=?, published=? WHERE id=?`)
     .run(b.title ?? c.title, b.description ?? c.description, b.category ?? c.category, b.level ?? c.level,
-      b.thumbnail_url ?? c.thumbnail_url, (b.sequential ?? c.sequential) ? 1 : 0, (b.published ?? c.published) ? 1 : 0, c.id);
+      b.thumbnail_url ?? c.thumbnail_url, (b.sequential ?? c.sequential) ? 1 : 0, (b.published ?? c.published) ? 1 : 0, c.id));
   send(res, 200, getCourse(c.id));
 });
 route('DELETE', '/api/courses/:id', roles(...STAFF), (req, res, p) => {
-  db.prepare('DELETE FROM courses WHERE id = ?').run(getCourse(p.id).id);
+  const id = getCourse(p.id).id;
+  onCourseChanged(id, () => db.prepare('DELETE FROM courses WHERE id = ?').run(id));
   send(res, 200, { ok: true });
 });
 route('POST', '/api/courses/:id/enroll', auth, (req, res, p) => {
@@ -460,9 +462,12 @@ route('POST', '/api/lessons/:id/progress', auth, async (req, res, p) => {
 route('POST', '/api/lessons/:id/complete', auth, (req, res, p) => {
   const { course, item } = accessItem(req.user, 'lesson', p.id);
   if (item.type === 'video' && !isStaff(req.user)) fail(400, `Watch at least ${VIDEO_COMPLETE_RATIO * 100}% of the video to complete it`);
-  db.prepare(`INSERT INTO lesson_progress (user_id, lesson_id, completed, completed_at) VALUES (?,?,1, datetime('now'))
-    ON CONFLICT(user_id, lesson_id) DO UPDATE SET completed = 1, completed_at = COALESCE(completed_at, datetime('now'))`).run(req.user.id, item.id);
-  send(res, 200, { completed: true, course_progress: recomputeProgress(req.user.id, course.id) });
+  const course_progress = tx(() => {
+    db.prepare(`INSERT INTO lesson_progress (user_id, lesson_id, completed, completed_at) VALUES (?,?,1, datetime('now'))
+      ON CONFLICT(user_id, lesson_id) DO UPDATE SET completed = 1, completed_at = COALESCE(completed_at, datetime('now'))`).run(req.user.id, item.id);
+    return recomputeProgress(req.user.id, course.id);
+  });
+  send(res, 200, { completed: true, course_progress });
 });
 
 // ======================================================================
@@ -561,6 +566,9 @@ route('POST', '/api/attempts/:id/submit', auth, async (req, res, p) => {
   const pool = db.prepare('SELECT * FROM questions WHERE quiz_id = ?').all(item.id);
   const qs = at.question_ids != null ? pickQuestions(pool, JSON.parse(at.question_ids)) : pool;
   let answers = body.answers ?? {};
+  // BUG-6: validate before grading or writing; the attempt stays open. null/missing values mean "unanswered".
+  if (typeof answers !== 'object' || Array.isArray(answers)
+    || !Object.values(answers).every(v => v == null || (Array.isArray(v) && v.every(Number.isInteger)))) fail(400, 'Answers must be lists of option numbers');
   if (at.question_ids != null) answers = Object.fromEntries(qs.filter(q => Object.hasOwn(answers, q.id)).map(q => [q.id, answers[q.id]]));
   let points = 0, max = 0;
   const review = qs.map(q => {
@@ -585,13 +593,15 @@ route('POST', '/api/attempts/:id/submit', auth, async (req, res, p) => {
 // Routes: certificates
 // ======================================================================
 route('GET', '/api/certificates', auth, (req, res) => {
-  send(res, 200, db.prepare(`SELECT ce.*, c.title AS course_title FROM certificates ce JOIN courses c ON c.id = ce.course_id
-    WHERE ce.user_id = ? ORDER BY issued_at DESC`).all(req.user.id));
+  const courses = db.prepare(`SELECT ce.*, c.title AS course_title FROM certificates ce JOIN courses c ON c.id = ce.course_id
+    WHERE ce.user_id = ? ORDER BY issued_at DESC`).all(req.user.id).map(r => ({ ...r, kind: 'course' }));
+  send(res, 200, [...listPathCertificates(req.user.id), ...courses]);
 });
 route('GET', '/api/certificates/verify/:code', (req, res, p) => {
   const r = db.prepare(`SELECT ce.code, ce.issued_at, u.name, c.title AS course_title FROM certificates ce
     JOIN users u ON u.id = ce.user_id JOIN courses c ON c.id = ce.course_id WHERE ce.code = ?`).get(String(p.code).toUpperCase());
-  r ? send(res, 200, r) : fail(404, 'Certificate not found');
+  const found = r || verifyPathCertificate(String(p.code).toUpperCase());
+  found ? send(res, 200, found) : fail(404, 'Certificate not found');
 });
 
 // ======================================================================

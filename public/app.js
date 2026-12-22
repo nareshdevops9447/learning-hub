@@ -9,6 +9,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 /** LMS-17 + LMS-19: same rule as the server's passwordOk (6+ characters, not only whitespace). The value is never trimmed when sent. */
 const pwProblem = (v) => v.length < 6 || !v.trim();
 const ROLE_LABELS = [['learner', 'Learner'], ['manager', 'Manager'], ['instructor', 'Instructor'], ['admin', 'Admin']];
+const roleLabel = (r) => (ROLE_LABELS.find(([v]) => v === r) || [r, r])[1];
 
 /** Same rule as the server (LMS-10): trimmed, at most 254 chars, one @, a dot in the domain, no spaces. */
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -50,7 +51,7 @@ toastRegion.setAttribute('role', 'status'); toastRegion.setAttribute('aria-live'
 document.body.appendChild(toastRegion);
 function toast(msg) {
   const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg;
-  toastRegion.appendChild(t); setTimeout(() => t.remove(), 3200);
+  toastRegion.appendChild(t); setTimeout(() => t.remove(), Math.max(3200, String(msg).length * 60));   // UX S3 m3: long toasts stay longer
 }
 const isStaff = () => ['admin', 'instructor'].includes(state.user?.role);
 const canReport = () => ['admin', 'instructor', 'manager'].includes(state.user?.role);
@@ -89,12 +90,18 @@ function md(src) {
 
 // ---------------------------------------------------------------- router
 const routes = [];
-const on = (pattern, fn, opts = {}) => routes.push({ re: new RegExp('^' + pattern.replace(/:(\w+)/g, '([^/]+)') + '$'), fn, ...opts });
+// Role gates for typed URLs (UX S3 T9 M1), matching the nav: every /admin/* page is staff-only (isStaff),
+// reports and the People list need canReport. A route can override with opts { staff, report }.
+const REPORT_ROUTES = ['/reports', '/reports/:id', '/people'];
+const on = (pattern, fn, opts = {}) => routes.push({ re: new RegExp('^' + pattern.replace(/:(\w+)/g, '([^/]+)') + '$'), fn,
+  staff: pattern.startsWith('/admin/'), report: REPORT_ROUTES.includes(pattern), ...opts });
 const go = (hash) => { location.hash = hash; };
 
 async function router() {
   state.cleanup.splice(0).forEach(fn => { try { fn(); } catch {} });
-  const hash = location.hash.slice(1) || '/dashboard';
+  // A query part (e.g. #/paths?tab=team) is not part of the route match; views read it from state.query.
+  const [hash, qs = ''] = (location.hash.slice(1) || '/dashboard').split('?');
+  state.query = new URLSearchParams(qs);
   const r = routes.find(r => r.re.test(hash));
   if (!r) return go('/dashboard');
   let params;
@@ -104,6 +111,11 @@ async function router() {
   if (!r.public && !state.user) {
     if (state.token) { try { state.user = await api('/api/me'); } catch { return renderLogin(); } }
     else return renderLogin();
+  }
+  // UX S3 T9 M1: staff-only and reporting pages are not rendered for other roles on a typed URL (the server still returns 403).
+  if (state.user && ((r.staff && !isStaff()) || (r.report && !canReport()))) {
+    toast("You don't have access to that page.");
+    return go('/dashboard');
   }
   if (r.bare || !state.user) { $('#root').innerHTML = '<div id="view"></div>'; }
   else { shell(hash); loadNotifications(); }
@@ -127,10 +139,11 @@ function shell(hash) {
         ${link('/dashboard', 'Dashboard')}
         ${link('/catalog', 'Course catalog')}
         ${link('/my-learning', 'My learning')}
+        ${link('/paths', 'My paths')}
         ${link('/certificates', 'Certificates')}
         ${link('/appraisals', 'Appraisals')}
         ${canReport() ? `<div class="section">Manage</div>${link('/reports', 'Progress reports')}${link('/people', u.role === 'manager' ? 'My team' : 'People')}` : ''}
-        ${isStaff() ? link('/admin/courses', 'Course builder') : ''}
+        ${isStaff() ? link('/admin/courses', 'Course builder') + link('/admin/paths', 'Learning paths') : ''}
       </nav>
       <div class="userbox">
         <div><strong>${esc(u.name)}</strong></div>
@@ -636,8 +649,8 @@ async function takeQuiz(view, quiz) {
     <form id="quizForm">
       <p class="muted small" id="quizProgress">0 of ${k} answered</p>
       ${a.questions.map((qq, i) => `<div class="card question"><fieldset class="qset">
-        <legend class="sr-only">Question ${i + 1} of ${k}</legend>
-        <h3><span class="muted small">Question ${i + 1} of ${k}</span><br>${esc(qq.text)} <span class="muted small">(${qq.points} pt${qq.points > 1 ? 's' : ''}${qq.type === 'multiple' ? ', select all that apply' : ''})</span></h3>
+        <legend class="muted small">Question ${i + 1} of ${k}</legend>
+        <h3>${esc(qq.text)} <span class="muted small">(${qq.points} pt${qq.points > 1 ? 's' : ''}${qq.type === 'multiple' ? ', select all that apply' : ''})</span></h3>
         ${qq.options.map((o, oi) => `<label class="option"><input type="${qq.type === 'multiple' ? 'checkbox' : 'radio'}" name="q${qq.id}" value="${oi}"> ${esc(o)}</label>`).join('')}
       </fieldset></div>`).join('')}
       <button class="btn primary">Submit answers</button>
@@ -689,6 +702,240 @@ function showResult(view, quiz, r) {
     ${!r.passed ? '<p class="small muted">Correct answers are revealed once you pass.</p>' : ''}
     <div class="row"><a class="btn" href="#/quiz/${quiz.id}">Back to assessment</a><a class="btn primary" href="#/course/${quiz.course.id}">Back to course</a></div>`;
 }
+
+// ---------------------------------------------------------------- learning paths (LMS-5a; ADR-0007; UX docs/design/LMS-5-learning-paths.md)
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+/** Published courses of a path detail, with the counts used on cards and the progress card. */
+const pathLive = (p) => { const live = (p.courses || []).filter(c => c.published); return { live, n: live.length, done: live.filter(c => c.completed_at).length }; };
+const pathCourseBadge = (c) => c.completed_at ? '<span class="badge ok">Completed</span>'
+  : c.due_date && c.due_date < today() ? '<span class="badge bad">Overdue</span>'
+  : (c.progress || 0) > 0 ? '<span class="badge info">In progress</span>' : '<span class="badge">Not started</span>';
+
+on('/paths', async (view) => {
+  const all = await api('/api/paths');
+  const mgr = state.user.role === 'manager';
+  const tab = mgr && state.query.get('tab') === 'team' ? 'team' : 'mine';
+  const tabs = mgr ? `<div class="row" style="gap:.4rem;margin-bottom:1rem">
+      <a class="btn sm${tab === 'mine' ? ' primary' : ''}" href="#/paths"${tab === 'mine' ? ' aria-current="page"' : ''}>My paths</a>
+      <a class="btn sm${tab === 'team' ? ' primary' : ''}" href="#/paths?tab=team"${tab === 'team' ? ' aria-current="page"' : ''}>Team paths</a></div>` : '';
+  if (tab === 'team') {
+    const team = all.filter(p => p.team?.assigned > 0);
+    view.innerHTML = `<h1>${mgr ? 'Team paths' : 'My paths'}</h1>${tabs}
+      ${team.length ? `<div class="grid">${team.map(p => `<a class="card" href="#/path/${p.id}" style="color:inherit"><h3>${esc(p.title)}</h3>
+        <div class="small muted">${p.team.completed} of ${plural(p.team.assigned, 'team member', 'team members')} complete</div></a>`).join('')}</div>`
+      : '<p class="muted">No learning paths are assigned to your team yet.</p>'}`;
+    return;
+  }
+  const mine = all.filter(p => p.assigned);
+  const details = await Promise.all(mine.map(p => api(`/api/paths/${p.id}`)));   // for "{done} of {n} courses complete"
+  view.innerHTML = `<h1>My paths</h1>${tabs}
+    ${mine.length ? `<div class="grid">${details.map(p => { const s = pathLive(p); return `<a class="card" href="#/path/${p.id}" style="color:inherit">
+      <h3>${esc(p.title)}</h3>${progressBar(p.progress || 0)}
+      <div class="small muted" style="margin-top:.4rem">${p.progress || 0}% · ${s.done} of ${plural(s.n, 'course', 'courses')} complete</div>
+      ${p.completed ? `<div style="margin-top:.4rem"><span class="badge ok">Completed</span>${p.certificate_code ? ' <span class="small">View certificate</span>' : ''}</div>` : ''}</a>`; }).join('')}</div>`
+    : '<p class="muted">No learning paths assigned to you yet. Your manager or L&amp;D team assigns paths.</p>'}`;
+});
+
+on('/path/:id', async (view, id) => {
+  const staff = isStaff();
+  const back = staff ? '<a href="#/admin/paths">← Learning paths</a>' : '<a href="#/paths">← My paths</a>';
+  let p;
+  try { p = await api(`/api/paths/${encodeURIComponent(id)}`); }
+  catch (e) {
+    if (e.status !== 404) throw e;
+    // PO decision (ADR-0007): an unassigned path is a 404 for learners, the same as a deleted one, so one message covers both.
+    view.innerHTML = `<h1>This path doesn't exist or isn't assigned to you.</h1><p><a href="#/paths">← My paths</a></p>`;
+    return;
+  }
+  const s = pathLive(p);
+  const dues = [...new Set(s.live.map(c => c.due_date).filter(Boolean))];
+  const team = canReport();
+  const [assignments, users] = team ? await Promise.all([api(`/api/paths/${p.id}/assignments`), api('/api/users')]) : [[], []];
+  const assignedIds = new Set(assignments.map(a => a.user_id));
+  const assignable = users.filter(u => u.active && !assignedIds.has(u.id));
+  view.innerHTML = `<p class="small">${back}${staff ? ` · <a href="#/admin/path/${p.id}">Edit path</a>` : ''}</p>
+    <h1>${esc(p.title)}</h1>
+    ${p.description ? `<p class="muted">${esc(p.description)}</p>` : ''}
+    ${p.certificate_code ? `<div class="alert ok">You completed this path. <a href="#/certificate/${encodeURIComponent(p.certificate_code)}">View your certificate</a></div>` : ''}
+    ${!s.n ? '<p class="muted">This path has no published courses right now.</p>' : `
+      ${p.assigned ? `<div class="card" style="margin-bottom:1rem"><strong>Path progress: ${p.progress || 0}%</strong>
+        <div style="margin-top:.4rem">${progressBar(p.progress || 0)}</div>
+        <div class="small muted" style="margin-top:.3rem">${s.done} of ${plural(s.n, 'course', 'courses')} complete${dues.length === 1 ? ` · Due ${esc(fmtDueDate(dues[0]))}` : ''}</div></div>` : ''}
+      <div class="module"><div class="module-head">Courses in this path</div>
+        <p class="small muted" style="margin:.6rem 1rem">Take the courses in any order. The list shows the suggested order.</p>
+        ${(staff ? p.courses : s.live).map((c, i) => `<a class="item" href="#/course/${c.id}">
+          <span class="icon ${c.completed_at ? 'done' : ''}" aria-hidden="true">${c.completed_at ? '✓' : i + 1}</span>
+          <div class="item-text"><div>${esc(c.title)}</div><div class="small muted">${c.published ? `${c.progress || 0}% complete` : 'Not counted in progress'}</div></div>
+          ${c.published ? `<div class="path-bar">${progressBar(c.progress || 0)}</div>${pathCourseBadge(c)}` : '<span class="badge warn">Draft: hidden from learners</span>'}</a>`).join('')}
+      </div>`}
+    ${team ? `
+      <details class="card" style="margin:1rem 0"><summary><strong>Assign learners</strong></summary>
+        <form id="paForm" style="margin-top:.8rem" novalidate><div class="form-grid">
+          <div class="field">${assignable.length
+            ? `<label for="paUsers">Learners</label><select id="paUsers" name="users" multiple size="5" aria-describedby="paUsersHint">${assignable.map(u => `<option value="${u.id}">${esc(u.name)} (${esc(u.role)})</option>`).join('')}</select>
+              <div class="field-error" id="paUsersErr"></div>
+              <div class="field-hint" id="paUsersHint">Hold Ctrl (Cmd on Mac) to select more than one.</div>`
+            : '<span style="display:block;font-size:.85rem;font-weight:600;margin-bottom:.25rem">Learners</span><p class="muted small" id="paEmpty" style="margin:.25rem 0 0">Everyone you can assign already has this path.</p>'}</div>
+          <div class="field"><label for="paDue">Due date (optional)</label><input id="paDue" type="date" name="due_date" aria-describedby="paDueHint">
+            <div class="field-error" id="paDueErr"></div>
+            <div class="field-hint" id="paDueHint">This due date is set on every course in the path.</div></div>
+        </div><button class="btn primary" id="paBtn"${assignable.length ? '' : ' disabled aria-describedby="paEmpty"'}>Assign path</button></form></details>
+      <h2>Learners</h2>
+      <div class="card table-wrap"><table>
+        <thead><tr><th>Learner</th><th style="min-width:140px">Path progress</th>${s.live.map((c, i) => `<th title="${esc(c.title)}">C${i + 1}</th>`).join('')}<th>Due</th></tr></thead>
+        <tbody>${assignments.map(a => `<tr><td><a href="#/people/${a.user_id}">${esc(a.name)}</a></td>
+          <td><div class="row"><div style="flex:1">${progressBar(a.progress)}</div><span class="small">${a.progress}%</span></div></td>
+          ${s.live.map(c => { const ac = a.courses.find(x => x.course_id === c.id) || { progress: 0 }; const pc = ac.progress || 0;
+            return `<td><span class="cell ${ac.completed_at ? 'done' : pc ? 'part' : ''}" title="${esc(c.title)}: ${pc}%"><span aria-hidden="true">${ac.completed_at ? '✓' : pc ? '•' : ''}</span><span class="sr-only">${esc(c.title)}: ${pc}%</span></span></td>`; }).join('')}
+          <td class="small">${a.due_date ? esc(fmtDueDate(a.due_date)) : '—'}</td></tr>`).join('')
+          || `<tr><td colspan="${s.n + 3}" class="muted">No one has this path yet. Use Assign learners above.</td></tr>`}</tbody></table></div>` : ''}`;
+  if (!team) return;
+  // Assign (Sprint 2 pattern, with the inline "no learner" error from the UX spec instead of a toast).
+  const sel = $('#paUsers'), due = $('#paDue'), hint = $('#paDueHint'), btn = $('#paBtn');
+  sel?.addEventListener('change', () => setFieldError(sel, 'paUsersErr', ''));
+  const onDue = () => {
+    setFieldError(due, 'paDueErr', '');
+    const past = /^\d{4}-\d{2}-\d{2}$/.test(due.value) && due.value < today();
+    hint.textContent = 'This due date is set on every course in the path.' + (past ? ' This date is in the past, so the courses will show as overdue straight away.' : '');
+  };
+  due.addEventListener('input', onDue); due.addEventListener('change', onDue);
+  $('#paForm').onsubmit = async (e) => {
+    e.preventDefault();
+    if (!sel || btn.disabled) return;
+    const user_ids = [...sel.selectedOptions].map(o => Number(o.value));
+    if (!user_ids.length) { setFieldError(sel, 'paUsersErr', 'Select at least one learner.'); return sel.focus(); }
+    setFieldError(sel, 'paUsersErr', ''); setFieldError(due, 'paDueErr', '');
+    btn.disabled = true; btn.textContent = 'Assigning…';
+    try { await api(`/api/paths/${p.id}/assign`, { method: 'POST', body: { user_ids, due_date: due.value || null } }); }
+    catch (err) {
+      btn.disabled = false; btn.textContent = 'Assign path';
+      if (err.status === 400 && /due date/i.test(err.message)) { setFieldError(due, 'paDueErr', err.message); return due.focus(); }
+      return toast(err.message);
+    }
+    toast(`Assigned to ${plural(user_ids.length, 'learner', 'learners')}. They're enrolled in every course in this path.`);
+    router();
+  };
+});
+
+on('/admin/paths', async (view) => {
+  const list = await api('/api/paths');
+  view.innerHTML = `<div class="row"><h1 style="flex:1">Learning paths</h1><a class="btn primary" id="newPath" href="#/admin/path/new">New path</a></div>
+    ${list.length ? `<div class="grid">${list.map(p => `<a class="card" href="#/admin/path/${p.id}" style="color:inherit"><h3>${esc(p.title)}</h3>
+      <div class="muted small">${plural(p.course_count, 'course', 'courses')} · ${plural(p.team?.assigned || 0, 'learner', 'learners')} assigned</div></a>`).join('')}</div>`
+    : '<p class="muted">No learning paths yet. Group courses into a path, such as "New hire onboarding", and assign it in one step.</p>'}`;
+});
+
+on('/admin/path/:id', async (view, id) => {
+  const isNew = id === 'new';
+  const [p, courses] = await Promise.all([isNew ? null : api(`/api/paths/${encodeURIComponent(id)}`), api('/api/courses')]);
+  // Local, unsaved list (UX §2.2: order and removal changes are local until Save).
+  let items = isNew ? [] : p.courses.map(c => ({ id: c.id, title: c.title, published: c.published }));
+  view.innerHTML = `<p class="small"><a href="#/admin/paths">← Learning paths</a>${isNew ? '' : ` · <a href="#/path/${p.id}">Path page (assign, learners)</a>`}</p>
+    <h1>${isNew ? 'New path' : `Edit path: ${esc(p.title)}`}</h1>
+    <form class="card" id="pf" novalidate>
+      <div class="field"><label for="pfTitle">Title</label><input id="pfTitle" name="title" required maxlength="120" value="${esc(p?.title || '')}">
+        <div class="field-error" id="pfTitleErr"></div></div>
+      <div class="field"><label for="pfDesc">Description (optional)</label><textarea id="pfDesc" name="description" maxlength="2000">${esc(p?.description || '')}</textarea>
+        <div class="field-error" id="pfDescErr"></div></div>
+      <fieldset class="pf-courses" aria-describedby="pfCoursesErr"><legend>Courses in this path</legend>
+        <div id="pfList"></div>
+        <div class="field-error" id="pfCoursesErr"></div>
+        <div class="field" id="pfAddRow" style="margin-top:.6rem"></div>
+      </fieldset>
+      <div id="pfLive" class="sr-only" role="status"></div>
+      <div class="row" style="margin-top:1rem"><button class="btn primary" id="pfSave">${isNew ? 'Create path' : 'Save path'}</button>
+        <a class="btn" href="${isNew ? '#/admin/paths' : `#/path/${p.id}`}" id="pfCancel">Cancel</a>
+        ${isNew ? '' : '<span class="spacer"></span><button type="button" class="btn danger" id="pfDelete">Delete path</button>'}</div>
+    </form>`;
+  const title = $('#pfTitle'), desc = $('#pfDesc'), live = $('#pfLive'), saveBtn = $('#pfSave');
+  const saveLabel = saveBtn.textContent;
+  const say = (msg) => { live.textContent = ''; setTimeout(() => { live.textContent = msg; }, 50); };   // re-announce identical text
+  title.addEventListener('input', () => setFieldError(title, 'pfTitleErr', ''));
+  desc.addEventListener('input', () => setFieldError(desc, 'pfDescErr', ''));
+  const addSel = () => $('#pfAdd');
+  const coursesErr = (msg) => {
+    $('#pfCoursesErr').textContent = msg || '';
+    const a = addSel();
+    if (a) { if (msg) a.setAttribute('aria-invalid', 'true'); else a.removeAttribute('aria-invalid'); describedBy(a, 'pfCoursesErr', !!msg); }
+  };
+  const renderList = () => {
+    const n = items.length;
+    $('#pfList').innerHTML = n ? `<ol class="path-courses">${items.map((c, i) => `<li class="item">
+        <div class="item-text">${i + 1}. ${esc(c.title)}${c.published ? '' : ' <span class="badge warn">Draft: hidden from learners</span>'}</div>
+        <div class="pf-btns">
+          <button type="button" class="btn sm" data-mv="up" data-cid="${c.id}" aria-label="Move ${esc(c.title)} up"${i === 0 ? ' disabled' : ''}>↑</button>
+          <button type="button" class="btn sm" data-mv="down" data-cid="${c.id}" aria-label="Move ${esc(c.title)} down"${i === n - 1 ? ' disabled' : ''}>↓</button>
+          <button type="button" class="btn sm danger" data-rm="${c.id}" aria-label="Remove ${esc(c.title)} from this path">Remove</button></div></li>`).join('')}</ol>`
+      : '<p class="muted small">No courses yet. Add one below.</p>';
+    const inPath = new Set(items.map(c => c.id));
+    const options = courses.filter(c => c.published && !inPath.has(c.id)).sort((a, b) => a.title.localeCompare(b.title));
+    const hadErr = !!$('#pfCoursesErr').textContent;
+    $('#pfAddRow').innerHTML = options.length
+      ? `<label for="pfAdd">Add a course</label><div class="row" style="flex-wrap:nowrap"><select id="pfAdd" style="flex:1;min-width:0">${options.map(c => `<option value="${c.id}">${esc(c.title)}</option>`).join('')}</select>
+         <button type="button" class="btn" id="pfAddBtn">Add</button></div>`
+      : '<p class="muted small">Every published course is already in this path.</p>';
+    if (hadErr) coursesErr($('#pfCoursesErr').textContent);
+    $$('[data-mv]', $('#pfList')).forEach(b => b.onclick = () => move(Number(b.dataset.cid), b.dataset.mv));
+    $$('[data-rm]', $('#pfList')).forEach(b => b.onclick = () => remove(Number(b.dataset.rm)));
+    const ab = $('#pfAddBtn'); if (ab) ab.onclick = add;
+  };
+  const focusMove = (cid, dir) => {
+    const btn = $(`[data-mv="${dir}"][data-cid="${cid}"]`);
+    (btn && !btn.disabled ? btn : $(`[data-mv="${dir === 'up' ? 'down' : 'up'}"][data-cid="${cid}"]`))?.focus();
+  };
+  function move(cid, dir) {
+    const i = items.findIndex(c => c.id === cid), j = dir === 'up' ? i - 1 : i + 1;
+    if (i < 0 || j < 0 || j >= items.length) return;
+    [items[i], items[j]] = [items[j], items[i]];
+    renderList(); focusMove(cid, dir);
+    say(`${items[j].title} moved to position ${j + 1} of ${items.length}.`);
+  }
+  function remove(cid) {
+    const i = items.findIndex(c => c.id === cid); if (i < 0) return;
+    const [gone] = items.splice(i, 1);
+    renderList();
+    const next = items[i] || items[i - 1];
+    (next ? $(`[data-rm="${next.id}"]`) : addSel())?.focus();
+    say(`${gone.title} removed from the path.`);
+  }
+  function add() {
+    const a = addSel(); if (!a) return;
+    const c = courses.find(x => x.id === Number(a.value)); if (!c) return;
+    items.push({ id: c.id, title: c.title, published: !!c.published });
+    coursesErr('');
+    renderList();
+    (addSel() || $(`[data-rm="${c.id}"]`))?.focus();
+    say(`${c.title} added at position ${items.length} of ${items.length}.`);
+  }
+  renderList();
+  $('#pf').onsubmit = async (e) => {
+    e.preventDefault();
+    if (saveBtn.disabled) return;
+    setFieldError(title, 'pfTitleErr', ''); setFieldError(desc, 'pfDescErr', ''); coursesErr('');
+    if (!title.value.trim()) { setFieldError(title, 'pfTitleErr', 'Enter a title for the path.'); return title.focus(); }
+    if (!items.length) { coursesErr('Add at least one course.'); return addSel()?.focus(); }
+    const body = { title: title.value, description: desc.value, course_ids: items.map(c => c.id) };
+    saveBtn.disabled = true; saveBtn.textContent = 'Saving…';
+    let saved;
+    try { saved = await api(isNew ? '/api/paths' : `/api/paths/${p.id}`, { method: isNew ? 'POST' : 'PUT', body }); }
+    catch (err) {
+      saveBtn.disabled = false; saveBtn.textContent = saveLabel;
+      if (err.status === 400 && /title/i.test(err.message)) { setFieldError(title, 'pfTitleErr', err.message); return title.focus(); }
+      if (err.status === 400 && /^Description/.test(err.message)) { setFieldError(desc, 'pfDescErr', err.message); return desc.focus(); }
+      if (err.status === 400 && /course/i.test(err.message)) { coursesErr(err.message); return (addSel() || $('[data-rm]'))?.focus(); }
+      return toast(err.message);
+    }
+    toast(isNew ? 'Path created' : 'Path saved');
+    if (isNew) return go(`/admin/path/${saved.id}`);
+    router();
+  };
+  const del = $('#pfDelete');
+  if (del) del.onclick = async () => {
+    if (!confirm(`Delete "${p.title}"? Learners keep their course enrolments and progress. The path and its assignments are removed.`)) return;
+    try { await api(`/api/paths/${p.id}`, { method: 'DELETE' }); } catch (err) { return toast(err.message); }
+    toast('Path deleted'); go('/admin/paths');
+  };
+});
 
 // ---------------------------------------------------------------- certificates
 on('/certificates', async (view) => {
@@ -885,16 +1132,16 @@ on('/people', async (view) => {
   const users = await api('/api/users');
   const admin = state.user.role === 'admin';
   const managers = users.filter(u => ['manager', 'admin'].includes(u.role));
-  view.innerHTML = `<div class="row"><h1 style="flex:1">${state.user.role === 'manager' ? 'My team' : 'People'}</h1>${admin ? '<button class="btn primary" id="addBtn">Add user</button>' : ''}</div>
+  view.innerHTML = `<div class="row"><h1 style="flex:1" tabindex="-1">${state.user.role === 'manager' ? 'My team' : 'People'}</h1>${admin ? '<button class="btn primary" id="addBtn">Add user</button>' : ''}</div>
     <div id="userForm"></div>
     <div class="card table-wrap"><table><thead><tr><th>Name</th><th>Role</th><th>Department</th><th>Manager</th><th>Status</th>${admin ? '<th>Actions</th>' : ''}</tr></thead><tbody>
-    ${users.map(u => `<tr><td><a href="#/people/${u.id}">${esc(u.name)}</a><div class="muted small">${esc(u.email)}</div></td><td>${esc(u.role)}</td>
+    ${users.map(u => `<tr><td><a href="#/people/${u.id}">${esc(u.name)}</a><div class="muted small">${esc(u.email)}</div></td><td>${esc(roleLabel(u.role))}</td>
       <td>${esc(u.department || '—')}<div class="muted small">${esc(u.job_title || '')}</div></td><td>${esc(u.manager_name || '—')}</td>
       <td><div class="row" style="gap:.3rem">${u.active ? '<span class="badge ok">Active</span>' : '<span class="badge">Inactive</span>'}${u.locked ? `<span class="badge bad" style="position:relative"${lockTitle(u.locked_until)}>Locked${lockUntil(u.locked_until) ? `<span class="sr-only"> until ${esc(lockUntil(u.locked_until))}</span>` : ''}</span>` : ''}</div></td>
       ${admin ? `<td><div class="row actions" style="gap:.4rem;flex-wrap:nowrap"><button class="btn sm" data-edit="${u.id}">Edit</button>
         <button class="btn sm" data-reset="${u.id}" aria-label="Create reset link for ${esc(u.name)}">Create reset link</button>
         ${u.locked ? `<button class="btn sm" data-unlock="${u.id}" aria-label="Unlock ${esc(u.name)}${lockUntil(u.locked_until) ? ` (locked until ${esc(lockUntil(u.locked_until))})` : ''}">Unlock</button>` : ''}</div></td>` : ''}</tr>`).join('')}</tbody></table></div>`;
-  const form = (u = {}) => {
+  const form = (u = {}, opener = null) => {
     // LMS-17/18/25 (UX spec docs/design/LMS-17-18-25-user-forms.md): password hint/error, admin password-change warning, role error.
     const self = !!u.id && u.id === state.user.id;
     const first = String(u.name || '').trim().split(/\s+/)[0] || 'this user';
@@ -914,7 +1161,7 @@ on('/people', async (view) => {
       <div class="field"><label for="ufJob">Job title</label><input id="ufJob" name="job_title" value="${esc(u.job_title || '')}"></div>
       ${u.id ? `<div class="field"><span aria-hidden="true" style="display:block;font-size:.85rem;margin-bottom:.25rem">&nbsp;</span><label class="check"><input type="checkbox" name="active" ${u.active ? 'checked' : ''}> Active</label></div>` : ''}
     </div><div class="row"><button class="btn primary" id="ufSave">Save</button><button type="button" class="btn" id="cancelU">Cancel</button></div></form>`;
-    $('#cancelU').onclick = () => { $('#userForm').innerHTML = ''; };
+    $('#cancelU').onclick = () => { $('#userForm').innerHTML = ''; (opener || $('#view h1'))?.focus(); };   // UX S3 m2
     const emailIn = $('#ufEmail');
     const emailErr = (msg) => { setFieldError(emailIn, 'ufEmailErr', msg); emailIn.focus(); };
     if (!u.id) emailIn.addEventListener('input', () => setFieldError(emailIn, 'ufEmailErr', ''));
@@ -942,12 +1189,15 @@ on('/people', async (view) => {
         setFieldError(emailIn, 'ufEmailErr', '');
       }
       // LMS-17/19: client check after email (LMS-25 order). Empty Add password goes to the server's "required" message.
-      if (b.password && pwProblem(String(b.password))) return pwErr('Use at least 6 characters.');
+      // UX S3 m1: on Add, "required" comes first (LMS-25 order), so the password check waits until Name and Email are filled.
+      const requiredOk = !!u.id || (String(b.name || '').trim() && String(b.email || '').trim());
+      if (requiredOk && b.password && pwProblem(String(b.password))) return pwErr('Use at least 6 characters.');
       setFieldError(pwIn, 'ufPwErr', ''); setFieldError(roleIn, 'ufRoleErr', '');
       const pwChanged = !!(u.id && b.password);
       // UX m4: busy state so a double click cannot send a second POST (which would get a false 409).
       save.disabled = true; save.textContent = 'Saving…';
-      try { await api(u.id ? `/api/users/${u.id}` : '/api/users', { method: u.id ? 'PUT' : 'POST', body: b }); }
+      let saved;
+      try { saved = await api(u.id ? `/api/users/${u.id}` : '/api/users', { method: u.id ? 'PUT' : 'POST', body: b }); }
       catch (err) {
         save.disabled = false; save.textContent = saveLabel();
         if (!u.id && (err.status === 409 || (err.status === 400 && /valid email/i.test(err.message)))) return emailErr(err.message);
@@ -956,12 +1206,15 @@ on('/people', async (view) => {
         return toast(err.message);
       }
       toast(!pwChanged ? 'Saved' : self ? 'Password changed. Your other sessions are signed out.'
-        : `Password changed. ${u.locked ? `${u.name} is unlocked. ` : ''}${u.name} is signed out everywhere, and any reset link you sent them no longer works.`);
-      router();
+        : `Password changed. ${u.name} is ${u.locked ? 'unlocked and ' : ''}signed out everywhere, and any reset link you sent them no longer works.`);
+      // UX S3 m2: after the re-render, put focus back on that row's Edit button (Add: the new row's, else the h1).
+      const newId = u.id || saved?.id || saved?.user?.id;
+      await router();
+      ($(`[data-edit="${newId}"]`) || $('#view h1'))?.focus();
     };
   };
-  const ab = $('#addBtn'); if (ab) ab.onclick = () => form();
-  $$('[data-edit]').forEach(b => b.onclick = () => form(users.find(u => u.id === Number(b.dataset.edit))));
+  const ab = $('#addBtn'); if (ab) ab.onclick = () => form({}, ab);
+  $$('[data-edit]').forEach(b => b.onclick = () => form(users.find(u => u.id === Number(b.dataset.edit)), b));
   $$('[data-unlock]').forEach(b => b.onclick = async () => {
     const u = users.find(x => x.id === Number(b.dataset.unlock));
     b.disabled = true; b.textContent = 'Unlocking…';
@@ -1034,7 +1287,7 @@ on('/people/:id', async (view, id) => {
   const r = await api(`/api/reports/users/${id}`);
   const s = r.summary;
   view.innerHTML = `<p class="small"><a href="#/people">← People</a></p>
-    <h1>${esc(r.user.name)}</h1><p class="muted">${esc(r.user.job_title || r.user.role)} · ${esc(r.user.department || '')} · ${esc(r.user.email)}</p>
+    <h1>${esc(r.user.name)}</h1><p class="muted">${esc(r.user.job_title || roleLabel(r.user.role))} · ${esc(r.user.department || '')} · ${esc(r.user.email)}</p>
     <div class="stats" style="margin:1rem 0">
       <div class="card stat"><div class="value">${s.completed}/${s.enrolled}</div><div class="label">Courses completed</div></div>
       <div class="card stat"><div class="value">${s.avg_quiz_score ?? '—'}${s.avg_quiz_score != null ? '%' : ''}</div><div class="label">Avg. assessment</div></div>
@@ -1120,14 +1373,14 @@ on('/admin/course/:id', async (view, id) => {
     <div class="row"><h2 style="flex:1">Curriculum</h2><button class="btn primary" id="addModule">+ Add module</button></div>
     ${noLen ? `<div class="alert warn" id="noLengthSummary"><strong>${noLen === 1 ? '1 video lesson has no length.' : `${noLen} video lessons have no length.`}</strong> Learners can't complete ${noLen === 1 ? 'it' : 'them'} until you set one.</div>` : ''}
     <div id="mods">${c.modules.map((m, i) => `
-      <div class="module"><div class="module-head"><span>Module ${i + 1}:</span><input value="${esc(m.title)}" data-mtitle="${m.id}" style="flex:1;font-weight:600">
+      <div class="module"><div class="module-head"><span>Module ${i + 1}:</span><input value="${esc(m.title)}" data-mtitle="${m.id}" aria-label="Module ${i + 1} title" style="flex:1;font-weight:600">
         <button class="btn sm danger" data-delm="${m.id}">Delete</button></div>
         ${m.lessons.map(l => `<div class="item">${itemIcon({ ...l, completed: false, locked: false })}<div class="item-text"><div>${esc(l.title)}</div><div class="small muted">${itemMeta({ ...l, watched_duration: 0 })}${noLength(l) ? ' <span class="badge warn">No length set</span>' : ''}</div></div>
           ${noLength(l)
             ? `<button class="btn sm" data-editl="${l.id}" data-m="${m.id}" data-setlen aria-label="Set length for ${esc(l.title)}">Set length</button>`
-            : `<button class="btn sm" data-editl="${l.id}" data-m="${m.id}" aria-label="Edit ${esc(l.title)}">Edit</button>`}<button class="btn sm danger" data-dell="${l.id}">✕</button></div>`).join('')}
+            : `<button class="btn sm" data-editl="${l.id}" data-m="${m.id}" aria-label="Edit ${esc(l.title)}">Edit</button>`}<button class="btn sm danger" data-dell="${l.id}" aria-label="Delete ${esc(l.title)}">✕</button></div>`).join('')}
         ${m.quizzes.map(q => `<div class="item"><span class="icon">?</span><div style="flex:1"><div>${esc(q.title)}</div><div class="small muted">${q.question_count} questions${q.draw_count > 0 && q.question_count ? ` · ${Math.min(q.draw_count, q.question_count)} per attempt` : ''} · pass ${q.pass_mark}% · ${q.max_attempts || '∞'} attempts</div></div>
-          <a class="btn sm" href="#/admin/quiz/${q.id}">Questions</a><button class="btn sm danger" data-delq="${q.id}">✕</button></div>`).join('')}
+          <a class="btn sm" href="#/admin/quiz/${q.id}">Questions</a><button class="btn sm danger" data-delq="${q.id}" aria-label="Delete ${esc(q.title)}">✕</button></div>`).join('')}
         <div class="item"><button class="btn sm" data-addl="${m.id}">+ Lesson</button><button class="btn sm" data-addq="${m.id}">+ Assessment</button></div>
         <div data-lform="${m.id}"></div>
       </div>`).join('') || '<p class="muted">Add your first module.</p>'}</div>`;
@@ -1237,14 +1490,18 @@ on('/admin/course/:id', async (view, id) => {
         setFieldError(dur, 'lfDurErr', '');
       }
       saveBtn.disabled = true; saveBtn.textContent = 'Saving…';
+      let savedLesson;
       try {
-        await api(l.id ? `/api/lessons/${l.id}` : `/api/modules/${moduleId}/lessons`, { method: l.id ? 'PUT' : 'POST', body: b });
+        savedLesson = await api(l.id ? `/api/lessons/${l.id}` : `/api/modules/${moduleId}/lessons`, { method: l.id ? 'PUT' : 'POST', body: b });
       } catch (err) {
         saveBtn.disabled = false; saveBtn.textContent = saveLabel;
         if (err.status === 400 && /duration/i.test(err.message) && b.type === 'video') return durErr(err.message);
         return toast(err.message);
       }
-      toast('Lesson saved'); router();
+      toast('Lesson saved');
+      // UX S3 T9 m1: after the re-render, focus the saved lesson's row button (Edit, or Set length if still no length).
+      await router();
+      $(`[data-editl="${savedLesson?.id ?? l.id}"]`)?.focus();
     };
   };
   $$('[data-addl]').forEach(b => b.onclick = () => lessonForm(b.dataset.addl));

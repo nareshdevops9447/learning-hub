@@ -148,6 +148,7 @@ async function routeExternal(context, base) {
     const msg = `external request to non-local host "${url.host}" (not stubbed by the test): ${url.href}`;
     context.externalRequests.push(url.href);
     for (const p of context.pages()) p.errors?.push(msg);
+    process.stderr.write(`[e2e network guard] ${msg}\n`);   // visible in the run output even if the test then times out
     return route.abort();
   });
 }
