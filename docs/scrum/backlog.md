@@ -76,7 +76,82 @@ Also unchanged: past due dates are accepted and shown overdue at once (decided 2
 
 **Leftovers logged.** LMS-21 (toast behind dialog, UX m8), LMS-22 (No length set badge, UX m9), LMS-23 (due-date error wording, UX m5), LMS-24 (Add-user single POST assertion, BUG-2 follow-up), LMS-25 (role validation, tech review i5). Already logged: LMS-17, LMS-18 (this is tech review m2, still open: an admin password change does not cancel outstanding reset links), LMS-19. Not logged, no action: UX m7 (optional trim of `aria-describedby`), tech review i1, i3, i4 (accepted risks). The README mention of the new 400 messages is devops's (condition 6).
 
-## Sprint 3 candidates (proposed order, 2026-12-21; not yet planned or approved)
+## Sprint 3 (PO plan, 2026-12-22; branch `sprint-3`; awaits stakeholder approval) · capacity 20 · **committed 20 points + 1 stretch (tech-lead estimates)**
+**PO capacity decision (2026-12-22, after the tech lead's design; supersedes the "committed 18" figures below).** The tech lead's estimates total 22 (LMS-25 raised 1 to 2, LMS-5a raised 5 to 8). Past velocity was 18 (Sprint 1) and 19 (Sprint 2), so 22 is not realistic. Decisions:
+1. **LMS-25 AC5 (`manager_id` check) is declined** (see LMS-25), so LMS-25 is **1 point** again and the total is **21**. The check is not part of the stakeholder's "role validation" and is split into LMS-38 (Could, later).
+2. **LMS-19 (whitespace-only passwords, 1) becomes the stretch item.** It is the only item the stakeholder said to fold in "if it fits", it runs last in the serial user-route chain, and it is the cheapest cut. **Committed = 20:** LMS-18 (1), LMS-17 (1), LMS-25 (1), LMS-22 (1), LMS-6 (5), LMS-5a (8), LMS-5b (3). **Stretch = LMS-19 (1), done only if the user-route tasks finish early.** Expected total with the stretch is 21, one point above the best past velocity; that is an accepted risk, not a plan to burn 21.
+3. **LMS-5b (path certificate) is stakeholder-named scope** ("Learning Paths, Certificates"). It is **not** demoted to a stretch. **Scope-cut order if the sprint runs short:** (a) LMS-19 first (already the stretch); (b) LMS-24 and LMS-21 stay out of the sprint entirely (no spare capacity, so the earlier "spare 2 points" fill is **cancelled**); (c) only if LMS-5a is badly late, **LMS-5b moves to Sprint 4 as the last cut** and the stakeholder is told at once. LMS-5a is never cut without LMS-5b. LMS-18, 17, 25 and 22 (stakeholder priorities 1 and 2) and LMS-6 are never cut.
+4. **Assumption A6 is accepted** (see below). Tech-lead note recorded: **register and reset now reject a non-string password such as the number `123456` with 400** (they used to coerce it); the UI always sends strings and no baseline test sends a non-string, so this is accepted as a deliberate side effect of LMS-17/LMS-19 (LMS-19 only if pulled in; the tech lead's design already includes it for the four routes, so the PO treats it as stretch scope only in the schedule).
+
+*Older text below this box was written before the tech-lead estimates; where it disagrees with the box (totals, spare capacity, LMS-19 as committed, LMS-5a 5 points, LMS-25 1 point with AC5), the box wins.*
+
+### Original proposed plan (kept for history) · committed 18 points
+**Proposed Sprint 3 goal:** Close the remaining account-security gaps (no stale reset links, no weak or whitespace-only passwords, no invalid roles), make missing video lengths visible to staff, and give instructors and admins randomised quizzes plus learning paths with a path certificate, without weakening any existing security or data-integrity rule.
+
+**Committed, in the stakeholder's priority order (estimates are PO guesses until the tech lead confirms):**
+| # | Item | Pts | Stakeholder priority | Priority |
+|---|---|---|---|---|
+| 1 | LMS-18 reset links cancelled by an admin password change | 1 | 1 account security | Should |
+| 2 | LMS-17 password minimum on admin-created accounts | 1 | 1 account security | Should |
+| 3 | LMS-25 role validation on user create and edit | 1 | 1 account security | Should |
+| 4 | LMS-19 whitespace-only passwords rejected (same four routes as 17/18; folded in) | 1 | 1 account security | Could, promoted |
+| 5 | LMS-22 "No length set" badge in the course builder | 1 | 2 | Should |
+| 6 | LMS-6 question bank and randomised quizzes | 5 | 3 | Could |
+| 7 | LMS-5a learning paths: build, assign, track progress | 5 | 4 | Could |
+| 8 | LMS-5b learning paths: path certificate | 3 | 4 | Could |
+Total **18**. Of these, items 1 to 5 are 5 points and 6 to 8 are 13.
+- **Spare capacity: 2 points.** Fill, in this order, only if the tech lead's estimates leave room: LMS-24 (1, test-only, owner qa) then LMS-21 (1). **LMS-23 is not pulled in** (it changes a 400 message that the stakeholder sees in the API contract; it waits for a calmer sprint). Stakeholder rule: fill with LMS-24, LMS-21, LMS-23 only if there is room, in that order.
+- **Drop candidates, in this order, if the sprint runs short:** LMS-24/LMS-21 (if pulled in), then LMS-5b (3; LMS-5a still delivers path progress alone), then LMS-5a. LMS-18, 17, 25, 19 and 22 are the stakeholder's top priorities and are not drop candidates. If LMS-5a is dropped, LMS-5b goes with it.
+- **Baseline constraint (stakeholder, 2026-12-22):** the existing security and data-integrity work is the baseline and **must not be weakened**: LMS-8 (bound SQL), LMS-9 (sessions revoked on password change), LMS-10 (email validation), LMS-11 (due-date validation), LMS-16 (video completion uses only the staff duration, fail closed), LMS-20 (no heartbeat burst), and LMS-7 (lockout, reset). Their tests (`test/sql-scope.test.js`, `test/users.test.js`, `test/enrollments.test.js`, `test/video-integrity.test.js`, `test/auth.test.js`, and the e2e files) stay green and are never edited to make a new story pass. Any change to an existing assertion needs the tech lead's written reason in review and the PO's agreement. New routes also follow the baseline: server-side authorisation, bound parameters, `esc()` on output, quiz answers never sent to learners, video completion server-capped.
+- **Retro action items applied to this plan (Sprint 2 retro):** (4) the scrum master runs a stand-up after every group; (5) **PO accepts each story as it passes QA**, not at the end, so the burndown moves; (7) the orchestrator re-runs `npm test` x3 (timing-touching code) and `npm run e2e` before accepting an agent's "green", and timing tests use the server's clock; (8) mutation checks only in scratchpad copies; (9) the UX designer reviews each UI task as it lands, before QA finalises e2e, so LMS-22, LMS-17 UI, LMS-19 UI, LMS-6 and LMS-5 UI each get a review inside their group; (10) commit WIP often and re-estimate when bugs are added. Retro item 1 (the Sprint 2 CI conditions on LMS-12/14/15, 5 points) and item 3 (tech review m2 status, the ADR-0004 note) are **not Sprint 3 story points**: devops and the tech lead do them at the start of the sprint, once the stakeholder has opened the Sprint 2 PR.
+
+**Order and file-overlap notes**
+- **Serial, in this order: LMS-18, LMS-17, LMS-25, LMS-19.** All four edit the user and auth routes in `server/server.js` (`PUT /api/users/:id`, `POST /api/users`, `POST /api/auth/register`, `POST /api/auth/reset`) and share `test/users.test.js` and `test/auth.test.js`. LMS-18 first (one transaction already exists in `PUT`), then LMS-17 and LMS-25 (both on `POST /api/users`; LMS-25 also on `PUT`), then LMS-19 last because it adds a check to all four routes. Validation order when several things are wrong (decided here, so QA can automate it): required fields, then email (LMS-10), then password (LMS-17, LMS-19), then role (LMS-25); every check runs before any write.
+- **UI tasks serial on `public/app.js`:** LMS-17 (Add-user password error) and LMS-19 (register form and reset page) first, then LMS-22, then LMS-6, then LMS-5a, then LMS-5b. None of them may run in parallel with another `public/app.js` task (Sprint 2 rule).
+- **LMS-22 is independent** of the user routes (it is UI plus an e2e): it can run in parallel with the server-side work of LMS-18/17/25/19 as long as the `app.js` rule above holds (LMS-17's UI task must finish first, or be scheduled before LMS-22).
+- **LMS-6 and LMS-5a/5b can run in parallel only on the server side, and only if the new code goes into their own modules** (like `server/notifications.js`): for example `server/quiz-draw.js` and `server/paths.js`, with one wiring line each in `server/server.js`. Both need schema changes in `server/db.js`, so the **migrations are written one after the other** (the tech lead assigns the order; LMS-6 first, it is smaller). LMS-6 also edits the existing quiz routes in `server/server.js`, so it cannot overlap the LMS-18/17/25/19 server tasks. LMS-5b needs LMS-5a done (and edits `recomputeProgress`, so it cannot overlap LMS-6 if LMS-6 touches that function; it should not).
+- Each of LMS-6, LMS-5a and LMS-5b needs a UX spec in `docs/design/` and, for LMS-5a, an ADR for the path schema before its build starts (Definition of Ready).
+
+**Definition of Ready check (PO, 2026-12-22)**
+| Item | Persona, benefit | G/W/T | Open stakeholder question | Result |
+|---|---|---|---|---|
+| LMS-18 | yes | 4 criteria | none | Ready |
+| LMS-17 | yes | 4 criteria | none | Ready |
+| LMS-25 | yes | 3 criteria (tightened below: also applies to the validation order) | none | Ready |
+| LMS-19 | yes | 3 criteria | none | Ready |
+| LMS-22 | yes | 4 criteria | none | Ready |
+| LMS-6 | yes | 10 criteria, re-read 2026-12-22 | none (assumptions A1 to A3) | Ready after the UX note |
+| LMS-5a | yes | 8 criteria, AC4 tightened 2026-12-22 | none (assumptions A4 to A6) | Ready after the UX spec and ADR |
+| LMS-5b | yes | 7 criteria, AC8 added 2026-12-22 | none (assumption A7) | Ready after LMS-5a |
+Estimates of 8 or less hold. The tech lead confirms every estimate at `/sprint-planning`.
+
+**Assumptions the PO made (stakeholder may overrule; none blocks the sprint)**
+- **A1. "Question Bank" (LMS-6) means a pool inside one quiz:** each attempt draws N random questions from that quiz's own questions. A bank shared across quizzes is **not** in Sprint 3 and is logged as LMS-37 (Could, Sprint 5 outline). Reason: it needs a new entity and an editor, and the stakeholder's wording ("Question Bank (LMS-6)") points at the story as written.
+- **A2. An unfinished attempt is resumed, not redrawn:** `POST /api/quizzes/:id/start` returns the open attempt with its stored draw (LMS-6 AC7). The tech lead checks what `start` does today and the attempt count rules do not change.
+- **A3. Draw rule:** uniform, without replacement, per attempt. With `shuffle = 0` the drawn questions keep their quiz order; with `shuffle = 1` they are also shuffled. A quiz with no questions only accepts `draw_count = 0`.
+- **A4. "Learning Paths and Certificates" = path progress plus a path certificate** (LMS-5a and LMS-5b). Path progress is the average of its published courses' progress; a path completes when all of its published courses are complete.
+- **A5. Visibility of path progress to managers and staff** was vague in LMS-5a AC4; it is now `GET /api/paths/:id/assignments` (see AC4 below). No new page is required beyond the Paths screen.
+- **A6. Assigning a path never removes or reduces anything (ACCEPTED by the PO, 2026-12-22):** enrolments and progress are only added to. A path assigned **without** a `due_date` **keeps** any due date already set on an existing course enrolment; a path assigned **with** a `due_date` sets it on every course, as in LMS-5a AC3. This differs from `POST /api/enrollments`, which overwrites an existing due date with NULL when none is sent; that route is unchanged. Rationale: a path assignment is a bulk action over several courses, and silently erasing a compliance deadline a manager set earlier is the worse failure; a manager who wants a date cleared can still do it per course through `POST /api/enrollments`. Tests must cover both cases and the unchanged enrollments behaviour.
+- **A7. If a learner already completed every course of a path when the path is assigned, the path certificate is issued at assignment** (LMS-5b AC8). Reason: otherwise the learner could never earn it, because no further completion happens. A learner who has no assignment never receives a path certificate, even if they finished the same courses.
+- **A8. Account-security minimums stay at 6 characters** (no strength rules, LMS-7 decision), and existing short passwords are not forced to change.
+- **A9. "Role validation" (LMS-25) rejects with 400 and does not change the last-admin behaviour** (a lock-out guard is out of scope).
+
+**Stakeholder decisions recorded 2026-12-22 (Sprint 2 close and Sprint 3 to 5 direction)**
+1. **Sprint 2 behaviour changes retained** (already recorded in "Stakeholder-approved decisions (2026-12-22)" above): fail-closed video completion with duration required on next edit, no revocation of past completions, 400 for an unknown user id on enrolment. The stakeholder opens, reviews and merges the Sprint 2 PR and deals with PR #1 and `ci-failure-check`. The reset-link finding is LMS-18; the ADR-0004 note that the burst fix (LMS-20) is implemented is a tech-lead task.
+2. **Sprint 3 proceeds now, with no dependency on YouTube or Vimeo.** Priorities in order: (1) account security (LMS-18, LMS-17, LMS-25, with LMS-19 folded in); (2) the "No length set" badge (LMS-22); (3) Question Bank (LMS-6); (4) Learning Paths and Certificates (LMS-5a, LMS-5b). Existing security and data-integrity improvements stay in the baseline (constraint above).
+3. **Sprint 4:** video-provider architecture, YouTube playlist import, automatic lesson creation and learner progress tracking, **subject to compliance approval**. The team first documents the implementation and the outstanding compliance and security risks for the stakeholder's review: `docs/adr/0006-video-provider-architecture.md` and `docs/compliance/video-embedding-risk-register.md` (written by the tech lead; this backlog references them and does not duplicate them). No Sprint 4 build starts before that review.
+4. **Sprint 5:** advanced learning analytics, reporting and additional video-provider support (outline only, below).
+5. **YouTube preferences:** public videos only, through the official embedded player; staff paste a public playlist URL when creating a course; the LMS imports the videos and creates one lesson per video; staff edit title, description and duration; learners open each video as a lesson; the LMS tracks lesson and course progress, shows it on the dashboard and resumes; course completion and certificates stay controlled by the LMS. The LMS is the source of truth for enrolments, progress, assessments and certificates; YouTube only delivers video. The **staff-entered duration stays authoritative** (also ADR-0004 question 3, answered YES on 2026-12-22).
+6. **Compliance and security requirements** (copied into the Sprint 4 items below): Privacy-Enhanced Mode and the official embed; never download, modify or rehost; never expose LMS tokens or credentials to a third party; assess GDPR, cookies, tracking and consent before any embedded content loads; never bypass a video whose embedding is disabled; handle ads, removed videos and regional restrictions; review the YouTube developer policies (including incentivised viewing); **no certificate merely because a video finished playing**.
+7. **Architecture preference:** a reusable video-provider architecture, YouTube first, other providers later without redesign; keep the first version simple and avoid unnecessary YouTube API dependencies.
+
+**Open questions before Sprint 4 starts (the team has not answered these; they are for the stakeholder)**
+1. **Compliance approval owner:** who signs off the risk register (legal, privacy or the stakeholder), and in what form is the approval recorded?
+2. **Playlist import and API dependency:** may the LMS use the YouTube Data API (an API key, quota and the API Services terms) to read a playlist, or must it avoid it? The tech lead's options are in ADR-0006. Without the API, staff may have to paste individual video links.
+3. **Certificate policy:** see LMS-32. Today a course certificate is issued when progress reaches 100%, and a video lesson counts as complete once 90% of the staff-set length is credited. Is that acceptable for YouTube lessons, or must a certificate require a passed assessment?
+4. **Consent approach:** how does the learner agree before YouTube loads (a click-to-load placeholder per video, a one-time notice remembered per user, or an organisation-wide notice), and who owns the privacy notice text? Also: is the existing ADR-0004 questions 1, 2 and 4 (third-party scripts, terms of service, vendor-side failures) answered by the compliance review?
+
+## Sprint 3 candidates (draft of 2026-12-21; superseded by the Sprint 3 plan above, kept for history)
 Scope decision of 2026-12-01: Sprint 3 is features (LMS-4, LMS-6, LMS-5). Capacity assumed 20 (Sprint 1 velocity 18, Sprint 2 19).
 1. **LMS-18** (1, Should): cancel outstanding reset links on an admin password change. Security, tiny, already Ready. Do first.
 2. **LMS-17** (1, Should): password minimum on admin create. Same area (`POST /api/users`), so run it right after LMS-18, with **LMS-25** (1, Should, role validation) in the same file area.
@@ -594,7 +669,7 @@ A possible fill without LMS-4: LMS-18 + LMS-17 + LMS-25 + LMS-22 (4) + LMS-6 (5)
   - Out of scope: a "missing duration" report for staff, back-filling durations, and the transcript `watched_pct` for lessons without a duration.
 
 ### LMS-4: YouTube / Vimeo lessons with progress tracking
-- **Type:** Story · **Priority:** Should · **Estimate:** 8 in total (revised from 5 by ADR-0004), tracked as LMS-4a (5) + LMS-4b (3) · **Status:** Split on 2026-12-01 into LMS-4a and LMS-4b. No work is tracked on this item; it stays as the parent record.
+- **Type:** Story · **Priority:** Should · **Estimate:** 8 in total (revised from 5 by ADR-0004), tracked as LMS-4a (5) + LMS-4b (3) · **Status:** Split on 2026-12-01 into LMS-4a and LMS-4b; **superseded on 2026-12-22 by the Sprint 4 items LMS-26 to LMS-33** (video-provider architecture, YouTube provider, playlist import, lesson creation, progress, compliance gate). No work is tracked on this item; it stays as the parent record.
 - **As an** instructor **I want** to use YouTube or Vimeo links as lesson videos **so that** I don't have to upload large files.
 - **Original acceptance criteria (superseded by LMS-4a and LMS-4b):**
   1. Given a YouTube URL in a video lesson, When a learner plays it, Then progress, resume and the 90% anti-skip rule work exactly as they do for uploaded videos.
@@ -606,7 +681,7 @@ A possible fill without LMS-4: LMS-18 + LMS-17 + LMS-25 + LMS-22 (4) + LMS-6 (5)
   - **Won't (cut from LMS-4 by ADR-0004):** playlists; live streams (YouTube `/live/`, Vimeo `/event/`); YouTube Shorts; start-time (`t=`) parameters, which are dropped; hiding or locking the vendor's controls; client-side playback-speed limits (the server cap is enough); vendor captions and chapters integration; Vimeo showcases, albums, channels and groups; YouTube channels and `@handles`; other hosts (Wistia, Loom and so on); the sandboxed relay iframe for vendor scripts (not prototyped); adding a `Content-Security-Policy` header (none exists today; if one is added later it must allow the vendor origins listed in ADR-0004 e).
 
 ### LMS-4a: YouTube video lessons with server-capped progress
-- **Type:** Story · **Priority:** Should · **Estimate:** 5 (ADR-0004; the tech lead confirms at Sprint 3 planning) · **Status:** Ready pending stakeholder (Sprint 3 candidate). Blocked on stakeholder questions 1 to 4 and on confirming the official YouTube docs and ToS. Needs a UX spec for the editor duration field and the learner error state before it is fully Ready.
+- **Type:** Story · **Priority:** Should · **Estimate:** 5 (ADR-0004; the tech lead confirms at Sprint 3 planning) · **Status:** Superseded (2026-12-22) by LMS-26 (provider abstraction), LMS-27 (YouTube provider, privacy-enhanced embed, consent gate) and LMS-31 (failure states), all Sprint 4 and blocked until compliance approval. Its server-side URL rule and anti-skip e2e criteria are reused there. Old status was: Ready pending stakeholder, blocked on questions 1 to 4 (question 3 answered YES on 2026-12-22; 1, 2 and 4 go to the Sprint 4 compliance review). Not a Sprint 3 item.
 - **As an** instructor **I want** to paste a YouTube link as a video lesson **so that** I don't have to upload large files, while learners still have to really watch it to complete it.
 - **Acceptance criteria**
   *Server: URL rule (shared by every video lesson; covers both providers so that LMS-4b only adds the player)*
@@ -628,7 +703,7 @@ A possible fill without LMS-4: LMS-18 + LMS-17 + LMS-25 + LMS-22 (4) + LMS-6 (5)
 - **Notes / out of scope:** Design: ADR-0004 (to be moved to Accepted by the tech lead). Depends on LMS-16 and LMS-20 (Sprint 2). LMS-16 already delivers the duration rule, the editor Duration field and the learner notice, so the tech lead may lower this estimate at Sprint 3 planning. Includes the shared parts: the provider adapter refactor of the existing `<video>` tracking loop and the server URL parser for both providers. The stubs can drift from the real vendor API, so before release someone runs an optional manual smoke test against real YouTube, outside CI. **If LMS-4b ships first** (order condition in LMS-4), the shared parts move into LMS-4b and the tech lead re-estimates both items. Cut scope: see the Won't list in LMS-4.
 
 ### LMS-4b: Vimeo video lessons with server-capped progress
-- **Type:** Story · **Priority:** Should · **Estimate:** 3 (ADR-0004; assumes LMS-4a is done first; the tech lead confirms at Sprint 3 planning) · **Status:** Ready pending stakeholder (Sprint 3 candidate). Blocked on stakeholder questions 1 to 4. Needs a UX spec before it is fully Ready (it can reuse the LMS-4a spec).
+- **Type:** Story · **Priority:** Should · **Estimate:** 3 (ADR-0004; assumes LMS-4a is done first; the tech lead confirms at Sprint 3 planning) · **Status:** Superseded (2026-12-22): Vimeo is no longer scheduled; "additional video-provider support" is LMS-36 in the Sprint 5 outline, built on the provider architecture of LMS-26. Its criteria stay as input for LMS-36. Not a Sprint 3 item.
 - **As an** instructor **I want** to paste a Vimeo link, including an unlisted one, as a video lesson **so that** I can use videos the company already hosts on Vimeo.
 - **Acceptance criteria**
   1. Given a published Vimeo lesson (`https://vimeo.com/76979871`, `duration_sec = 20`), When the learner presses play and the stubbed Vimeo player plays at 1x past 18 seconds, Then the lesson completes.
@@ -642,7 +717,7 @@ A possible fill without LMS-4: LMS-18 + LMS-17 + LMS-25 + LMS-22 (4) + LMS-6 (5)
 - **Notes / out of scope:** Design: ADR-0004 (finding a, Vimeo facts from the vendor's own SDK README, so no sourcing condition). Depends on LMS-16, and on LMS-4a for the adapter, the URL parser and the editor duration field. If the stakeholder chooses Vimeo first, those shared parts plus the server criteria (LMS-4a AC2 to AC5 for Vimeo) move here and the tech lead re-estimates. Vimeo limits that are accepted: speed changes may be disabled by the video owner or need a PRO account, and `ended` does not fire when loop is on. Cut scope: see the Won't list in LMS-4.
 
 ### LMS-17: Enforce the 6-character password minimum when an admin creates a user
-- **Type:** Bug · **Priority:** Should · **Estimate:** 1 (PO guess; the tech lead confirms it) · **Status:** New (Sprint 3 candidate, not committed)
+- **Type:** Bug · **Priority:** Should · **Estimate:** 1 (confirmed by the tech lead, Sprint 3 planning 2026-12-22) · **Status:** Ready (Sprint 3 plan, item 2; runs after LMS-18, before LMS-25)
 - **As an** admin / L&D **I want** the same password minimum on every path that sets a password **so that** no account starts with a password weaker than the one self-registration allows.
 - **Acceptance criteria**
   1. Given an admin, When `POST /api/users` is called with a non-empty `password` shorter than 6 characters (e.g. `"12345"`), or with a non-string password (`123456`, `true`, `["abcdef"]`, `{}`), Then it returns 400 `Password must be at least 6 characters` and no user is created.
@@ -650,9 +725,29 @@ A possible fill without LMS-4: LMS-18 + LMS-17 + LMS-25 + LMS-22 (4) + LMS-6 (5)
   3. Given a missing or empty password, Then today's `Name, email and password are required` message is unchanged.
   4. Given the admin "Add user" form with a password shorter than 6 characters, When the admin submits, Then the message is shown inline under the password field (same pattern as LMS-10), and no user is created.
 - **Notes / out of scope:** Source: QA test plans for Sprint 2 (`POST /api/users` accepts passwords shorter than 6 characters). Register, reset and `PUT /api/users/:id` (LMS-9) already enforce the rule. Existing accounts with short passwords are not forced to change (out of scope).
+- **Design notes (tech-lead):** estimate 1 confirmed. `server/server.js` (`POST /api/users`), `public/app.js` (Add-user form). No schema change.
+  - **One shared validator for all four password routes**, added by this item (LMS-19 then extends it): `const passwordOk = (p) => typeof p === 'string' && p.length >= 6;` placed next to `normEmail`. Each route keeps its own message. LMS-19 adds `&& /\S/.test(p)` in this one place.
+  - **`POST /api/users`, validation order (shared with LMS-25 AC4; every check comes before `hashPassword` and before any write):**
+    1. Required fields: `!b.name || missingEmail(b.email) || b.password == null || b.password === ''` → 400 `Name, email and password are required` (AC3, unchanged).
+    2. Email: `normEmail(b.email)` → 400 `Enter a valid email address` (LMS-10).
+    3. Password: `if (!passwordOk(b.password)) fail(400, 'Password must be at least 6 characters')` (AC1). Non-strings (`123456`, `true`, `[...]`, `{}`) fail here, not at step 1. The current `!b.password` is falsy only for `""`, `0`, `false` and `null`, so `0`/`false` should also give the password message: use `== null || === ''` for "missing".
+    4. Role (LMS-25), then `manager_id` (LMS-25 proposed AC5).
+    5. Duplicate email: 409 `Email already exists`. This is a conflict, not a validation error, so it comes after all 400s and before the insert. `insertUser` keeps its race-to-409 guard.
+  - **UI (`#uf`, per `docs/design/LMS-17-18-25-user-forms.md` §2):** the client check (non-empty and fewer than 6 characters; LMS-19 adds "only spaces") shows the UX text **`Use at least 6 characters.`** inline in `#ufPwErr`, with focus and no request. A server 400 `Password must be at least 6 characters` is shown inline as is (UX §2). Other errors are unchanged.
+  - **Exact server password strings (not changed this sprint; the UI matches them, it does not rewrite them).** The server strings are fixed by LMS-17 AC1/AC3, LMS-19 AC1 ("that endpoint's existing message") and the baseline tests, so they are not unified with the client text:
+    | Route | Missing or empty | Too short, non-string, or only whitespace |
+    |---|---|---|
+    | `POST /api/users` | `Name, email and password are required` | `Password must be at least 6 characters` |
+    | `PUT /api/users/:id` | (empty means no change) | `Password must be at least 6 characters` |
+    | `POST /api/auth/reset` | `Password must be at least 6 characters` | `Password must be at least 6 characters` |
+    | `POST /api/auth/register` | `Name, email and a password of 6+ characters are required` | same |
+
+    The client text for its own check is always `Use at least 6 characters.` (UX). The client sends a server 400 to the password slot when the message matches `/^Password must/`. The register message names several fields, so it stays in the form-level slot it uses today.
+  - **Tests:** `test/user-validation.test.js` (new; shared by LMS-17/25/19, each appends its own `describe`). AC1: every listed value → 400 and `SELECT COUNT(*) FROM users WHERE email = ?` → 0. AC2: 201, then login succeeds. AC3: password omitted, `null` and `""` → the required message. e2e AC4 in `test/e2e/account-security.e2e.cjs` (new, QA).
+  - **Risk:** none new. `test/users.test.js` (LMS-9/10 baseline) is not edited.
 
 ### LMS-18: An admin password change cancels the user's outstanding reset links
-- **Type:** Story · **Priority:** Should · **Estimate:** 1 (PO guess; the tech lead confirms it) · **Status:** New (Sprint 3 candidate, not committed)
+- **Type:** Story · **Priority:** Should · **Estimate:** 1 (confirmed by the tech lead, Sprint 3 planning 2026-12-22) · **Status:** Ready (Sprint 3 plan, item 1, runs first; stakeholder priority 1, 2026-12-22)
 - **As an** admin **I want** setting a user's password to cancel any reset link I issued earlier **so that** a link sent before an account was compromised (or sent to the wrong person) cannot undo the new password.
 - **Acceptance criteria**
   1. Given a user with an unused, unexpired reset link, When an admin sets their password with `PUT /api/users/:id` (`{ "password": "<6+ chars>" }`), Then `POST /api/auth/reset/check` and `POST /api/auth/reset` with that link's token both return 400 `Invalid or expired reset link`, and the admin's new password still works.
@@ -660,15 +755,30 @@ A possible fill without LMS-4: LMS-18 + LMS-17 + LMS-25 + LMS-22 (4) + LMS-6 (5)
   3. Given a new reset link issued **after** the admin password change, Then it works normally.
   4. Given the password change, the session revocation, the lock clear (LMS-9) and the link cancellation, Then they all happen in one transaction (checked in tech-lead review).
 - **Notes / out of scope:** **PO decision (2026-12-01):** yes, an admin password change cancels outstanding links. It is consistent with LMS-7 AC10 (only the newest credential is valid) and with LMS-9's purpose (lock an attacker out). Source: QA LMS-9 test plan, "ambiguous" note. QA records the current behaviour during Sprint 2 exploratory testing. No UI change.
+- **Design notes (tech-lead):** estimate 1 confirmed. `server/server.js` (`PUT /api/users/:id` only). No schema change.
+  - Inside the existing `tx(() => { … if (setPw) { … } })`, after the session `DELETE`, add `db.prepare('DELETE FROM password_resets WHERE user_id = ? AND used_at IS NULL').run(u.id);`. The rows are deleted rather than marked used because that is what `POST /api/users/:id/reset-link` already does ("newest link wins"). Used rows stay for the audit trail. AC2 holds because the statement only runs when `setPw`. AC3 holds because a later reset-link call inserts a fresh row. AC4 holds because the password, lock clear, sessions and resets are all in one `tx`, and a throw rolls all four back.
+  - The response is unchanged (`{ ok: true }`). `POST /api/auth/reset` and `/reset/check` need no change: `findReset` already finds no row.
+  - **UI:** the story says no UI change. The UX warning and toast copy (`docs/design/LMS-17-18-25-user-forms.md` §4, "…cancels any reset link you sent them") is a frontend-only change, done in the LMS-17 UI task (same form). No API field is needed.
+  - **Tests:** `test/reset-links.test.js` (new). Get a token from `POST /api/users/:id/reset-link`, then `PUT` a password, then `/reset/check` and `/reset` → 400 `Invalid or expired reset link`, and logging in with the new password → 200 (AC1). `PUT` with no password, `""` or `null`, then `/reset/check` → 200 (AC2). New link after the change → `/reset` 200 (AC3). AC4 is checked in review. Test hook: none needed in product code. The test opens `LMS_DB` with `DatabaseSync` and counts unused `password_resets` rows for the user (0 after AC1).
+  - **Risk:** none. `test/auth.test.js` and `test/users.test.js` (baseline) are not edited.
 
 ### LMS-19: Reject passwords that are only spaces
-- **Type:** Story · **Priority:** Could · **Estimate:** 1 (PO guess; the tech lead confirms it) · **Status:** New (Sprint 3 candidate, not committed)
+- **Type:** Story · **Priority:** Could · **Estimate:** 1 (confirmed by the tech lead, Sprint 3 planning 2026-12-22) · **Status:** Ready (Sprint 3 plan, item 4, runs last of the four user-route items; promoted from Could because it edits the same routes as LMS-17/18/25)
 - **As an** admin / L&D **I want** whitespace-only passwords rejected **so that** nobody can set a password of six spaces that only looks valid.
 - **Acceptance criteria**
   1. Given `POST /api/auth/register`, `POST /api/users`, `PUT /api/users/:id` or `POST /api/auth/reset`, When the password is 6 or more characters but contains only whitespace (e.g. `"      "`, tabs, or a mix), Then it returns 400 with that endpoint's existing short-password message and nothing is saved (for reset, the token stays usable).
   2. Given a password with leading or trailing spaces around other characters (e.g. `" abc def "`), Then it is accepted and stored exactly as sent (passwords are never trimmed), and logging in needs the same spaces.
   3. Given the register form and the reset page, When the password is whitespace only, Then the client shows the same inline error without calling the API.
 - **Notes / out of scope:** **PO decision (2026-12-01):** reject whitespace-only passwords, but never trim passwords. Source: QA LMS-9 test plan, "ambiguous" note (register and reset behave the same today, so this is a consistency improvement, not a defect). Out of scope: password strength rules or blocklists (unchanged from LMS-7).
+- **Design notes (tech-lead):** estimate 1 confirmed. `server/server.js` (four routes), `public/app.js` (register form, reset page). No schema change.
+  - **Server:** extend the shared validator from LMS-17 to `const passwordOk = (p) => typeof p === 'string' && p.length >= 6 && /\S/.test(p);`. JS `\s` also covers tabs, newlines, NBSP and other Unicode spaces, the same set as the client's `String#trim()`. The password is never trimmed or changed before `hashPassword` (AC2). Use it in:
+    - `POST /api/auth/register`: replace `!password || String(password).length < 6` with `!passwordOk(password)`.
+    - `POST /api/auth/reset`: replace `String(password ?? '').length < 6` with `!passwordOk(password)`. The check already sits before the `tx`, so the token stays usable (AC1).
+    - `POST /api/users` (already uses it after LMS-17) and `PUT /api/users/:id` (replace its inline check).
+    - The messages are the exact server strings in LMS-17's design note, unchanged.
+  - **Deliberate side effect (PO informed):** register and reset no longer coerce a non-string JSON password (`123456` as a number); they return 400. The UI always sends strings, and no baseline test sends a non-string (`grep -n "password: *[0-9]\|password: *true" test/*.js` returns nothing).
+  - **Client (UX `docs/design/LMS-17-18-25-user-forms.md` §2):** one helper `const pwProblem = (v) => v.length < 6 || !v.trim();` (the value is sent untrimmed). It is used by `#uf`, the register form (`authPwErr`) and the reset page (`pwErr`), always with the text `Use at least 6 characters.` and without calling the API (AC3).
+  - **Tests:** a `describe('LMS-19')` in `test/user-validation.test.js`. For each of the four routes, send `"      "`, `"\t\t\t\t\t\t"`, `" \t \n  "` and `"\u00a0".repeat(6)` → 400 with that route's message and nothing saved (for reset, `/reset/check` is still 200 afterwards). `" abc def "` is accepted, login with it → 200, and login with `"abc def"` → 401 (AC2). AC3 e2e goes in `test/e2e/account-security.e2e.cjs`.
 
 ### LMS-21: Toasts stay visible and announced while a modal dialog is open
 - **Type:** Bug · **Severity:** Minor · **Priority:** Could · **Estimate:** 1 (PO guess; the tech lead confirms it) · **Status:** Ready (Sprint 3 candidate; source UX review m8)
@@ -680,7 +790,7 @@ A possible fill without LMS-4: LMS-18 + LMS-17 + LMS-25 + LMS-22 (4) + LMS-6 (5)
 - **Notes / out of scope:** Source: `docs/design/sprint-2-ux-review.md` m8; the fix is described there (move `#toasts` into the dialog on `showModal()` and back on `close`). No current flow toasts while the dialog is open, so this is low impact. Out of scope: replacing the dialog.
 
 ### LMS-22: Show which video lessons have no length in the course builder
-- **Type:** Story · **Priority:** Should · **Estimate:** 1 (PO guess; the tech lead confirms it) · **Status:** Ready (Sprint 3 candidate; source UX review m9, and the consequence of the LMS-16 decision below)
+- **Type:** Story · **Priority:** Should · **Estimate:** 1 (confirmed by the tech lead, Sprint 3 planning 2026-12-22) · **Status:** Ready (Sprint 3 candidate; source UX review m9, and the consequence of the LMS-16 decision below)
 - **As an** instructor **I want** to see at a glance which video lessons are missing a length **so that** I can fix them before learners find they cannot complete the course.
 - **Acceptance criteria**
   1. Given a course with a video lesson whose `duration_sec` is 0 and one with `duration_sec = 270`, When staff open the course builder, Then the first shows a text badge `No length set` and the second shows `Video · 4:30` with no badge. Text and PDF lessons never show the badge.
@@ -688,6 +798,15 @@ A possible fill without LMS-4: LMS-18 + LMS-17 + LMS-25 + LMS-22 (4) + LMS-6 (5)
   3. Given the badge, Then it is plain text (not colour alone), has sufficient contrast in light and dark mode, and does not cause sideways scroll at 375px. A learner never sees it in the builder (the builder is staff-only, unchanged).
   4. Given `npm run e2e`, Then AC1 to AC3 are covered with a lesson set to `duration_sec = 0` in the temp DB.
 - **Notes / out of scope:** Because LMS-16 fails closed (a lesson with no length cannot be completed), this badge is how staff find the blockers. Out of scope: a report of all courses with missing lengths and back-filling lengths automatically.
+- **Design notes (tech-lead):** estimate 1 confirmed. **Frontend only:** `public/app.js` (and `public/styles.css` if needed). No API or schema change.
+  - **Data (confirmed):** the builder (`on('/admin/course/:id')`, `public/app.js` ~l.1057) already loads `GET /api/courses/:id`, whose `modules[].lessons[]` come from `courseItems` (`SELECT l.*`), so every lesson carries `type` and `duration_sec` for staff. The rule is `l.type === 'video' && !(l.duration_sec > 0)`. Treat `null` and legacy non-integers the same way as 0, matching the server's fail-closed check.
+  - **Where:** the lesson row in the `${m.lessons.map(l => …)}` template (~l.1067).
+    - Meta line: `Video · ${fmtDuration(d)}` for d > 0. Otherwise `Video` + `<span class="badge warn">No length set</span>`.
+    - Affected rows get **Set length** (`aria-label="Set length for ${esc(l.title)}"`) in place of **Edit**. It calls the same `lessonForm(...)` and then `$('#lfDuration').focus()`.
+    - The summary alert `#noLengthSummary` goes under the Curriculum row and appears only when the count is above 0.
+    - Copy, contrast and 375px follow `docs/design/LMS-22-no-length-badge.md`.
+  - **AC2:** `Save lesson` already calls `router()`, which re-fetches and re-renders, so there is no full reload.
+  - **Tests:** e2e `test/e2e/no-length-badge.e2e.cjs` (new, QA). Set `duration_sec = 0` in the temp DB, check the badge, the summary, **Set length** focusing Duration, saving `4:30` → `Video · 4:30` with no badge and the summary gone, 375px light/dark, and that a text lesson never shows the badge.
 
 ### LMS-23: Plainer due-date error message
 - **Type:** Story · **Priority:** Could · **Estimate:** 1 (PO guess; the tech lead confirms it) · **Status:** Ready (Sprint 3 candidate; source UX review m5)
@@ -707,16 +826,38 @@ A possible fill without LMS-4: LMS-18 + LMS-17 + LMS-25 + LMS-22 (4) + LMS-6 (5)
 - **Notes / out of scope:** Test-only change, no product code. Owner: qa-engineer.
 
 ### LMS-25: Validate the role on user create and edit
-- **Type:** Bug · **Severity:** Minor · **Priority:** Should · **Estimate:** 1 (PO guess; the tech lead confirms it) · **Status:** Ready (Sprint 3 candidate; source tech review i5)
+- **Type:** Bug · **Severity:** Minor · **Priority:** Should · **Estimate:** **1** (the tech lead proposed 2 with the `manager_id` check; the PO **declined AC5** on 2026-12-22, so the estimate returns to 1 as the tech lead's note allows; he re-confirms, and the role select's inline error and readable labels from the UX spec stay in scope) · **Status:** Ready (Sprint 3 committed, item 3; source tech review i5)
+- **PO decision on proposed AC5 (`manager_id` check on create and edit): DECLINED, 2026-12-22.** Reason: it is not "role validation" (the stakeholder's wording), it adds a new 400 message and rules (unknown id, self, string ids, role of the manager) that need their own criteria and decisions, and Sprint 3 is over capacity. It is logged as **LMS-38** (Could, Ready later). Ignore the "proposed AC5" bullets and the `manager_id` steps in the tech-lead design block below; the validation order is required, email, password, role.
 - **As an** admin **I want** an invalid role rejected with a clear message **so that** a typo or a crafted request never ends in a server error or a half-saved user.
 - **Acceptance criteria**
   1. Given `POST /api/users` or `PUT /api/users/:id` by an admin with a `role` that is not `learner`, `instructor`, `manager` or `admin` (for example `"root"`, `"Admin"`, `5`, `null`, `[]`), Then it returns 400 `Role must be learner, instructor, manager or admin` and nothing is saved (for `PUT`, no other field in the body is saved either).
   2. Given a valid role, or `PUT` with `role` omitted, Then behaviour is unchanged. Given a non-admin, Then 403 is unchanged.
   3. Given `npm test` covers AC1 and AC2, and no existing test breaks.
-- **Notes / out of scope:** Source: tech-lead Sprint 2 review i5. Check the current response first (the DB `CHECK` probably gives a 500 today, as the lesson `type` did, T19 n3). Out of scope: changing roles of the last admin (a lock-out guard is a separate story if wanted).
+  4. (Added 2026-12-22.) Given a `POST /api/users` or `PUT /api/users/:id` body with several errors at once, Then the first failing check in this order is the one returned: required fields, email (LMS-10), password (LMS-17, LMS-19), role. All checks run before any write, so a rejected request saves nothing.
+- **Notes / out of scope:** Sprint 3 plan item 3 (stakeholder priority 1, runs after LMS-17). Source: tech-lead Sprint 2 review i5. Check the current response first (the DB `CHECK` probably gives a 500 today, as the lesson `type` did, T19 n3). Out of scope: changing roles of the last admin (a lock-out guard is a separate story if wanted).
+- **Design notes (tech-lead):** estimate **2**. `server/server.js` (`POST /api/users`, `PUT /api/users/:id`), `public/app.js` (`#uf` role select). No schema change: the `users.role` `CHECK` stays as a backstop.
+  - **Current behaviour (checked):** `POST` passes `b.role || 'learner'` and `PUT` passes `b.role ?? u.role` straight to SQL, so an invalid role hits the `CHECK` and returns 500. In `PUT` this happens inside the `tx`, so the change rolls back.
+  - **Helper:** `const ROLES = ['learner', 'instructor', 'manager', 'admin']; const roleOk = (r) => typeof r === 'string' && ROLES.includes(r);`. It is case-sensitive (`"Admin"` → 400) and does no coercion.
+    - `POST`: if `'role' in b` and `!roleOk(b.role)` → 400 `Role must be learner, instructor, manager or admin`. Omitted means `learner`. `""` and `null` now give 400 (before, `""` silently became learner). The UI select always sends a value.
+    - `PUT`: if `'role' in b` and `!roleOk(b.role)` → the same 400. Omitted means unchanged (AC2).
+  - **Validation order (AC4), all before `hashPassword` and before the `tx`/insert:**
+    - `POST`: required, then email (`normEmail`), then password (`passwordOk`), then role, then `manager_id`, then 409 duplicate email.
+    - `PUT` (no required fields, no email field today): password, then role, then `manager_id`, then the existing `tx`. Because every check runs before the `tx`, nothing in the body is saved on a 400 (AC1, for `PUT`).
+  - **`manager_id` check (proposed AC5; the PO adds or declines it. If declined, drop this bullet and the estimate goes back to 1):**
+    - Falsy values (`null`, `""`, `0`, omitted on `POST`) still mean "no manager".
+    - Anything else must be a positive safe integer (no string coercion; the UI already sends `Number(...)`), an existing user, and on `PUT` not the user being edited.
+    - Errors: 400 `Manager must be an existing user` and 400 `A user cannot be their own manager`.
+    - Today an unknown id gives a FK 500. No role restriction on the manager (existing data has skip-level chains). Cycles are out of scope.
+  - **UI (`docs/design/LMS-17-18-25-user-forms.md` §3):** readable option labels (`Learner`/`Manager`/`Instructor`/`Admin`, values unchanged), `#ufRoleErr`, and a server 400 starting `Role must` shown inline on the select with `aria-invalid` and focus. No client check. CSS `select[aria-invalid="true"]:focus-visible { outline-offset: 2px; }`.
+  - **Tests:** a `describe('LMS-25')` in `test/user-validation.test.js`.
+    - AC1: every listed value on both routes → 400. On `PUT` with `{ name: 'Changed', role: 'root' }`, the name in the DB is unchanged.
+    - AC2: valid roles, `PUT` without a role, and 403 for instructor, manager and learner.
+    - AC4: a table of combined bodies such as `{ email: 'bad', password: '1', role: 'x' }` → the email message, and `{ password: '1', role: 'x' }` with a valid email → the password message.
+    - AC5: unknown id, self, `"5"`.
+    - e2e: rewrite the role in the request body to `root` with `page.route` (UX §7), in `test/e2e/account-security.e2e.cjs`.
 
 ### LMS-6: Question bank and randomised quizzes
-- **Type:** Story · **Priority:** Could · **Estimate:** 5 (PO guess; the tech lead confirms at Sprint 3 planning) · **Status:** Ready (criteria written 2026-12-21; needs a UX note for the quiz editor field and the learner start screen)
+- **Type:** Story · **Priority:** Could · **Estimate:** 5 (confirmed by the tech lead, Sprint 3 planning 2026-12-22) · **Status:** Ready (criteria written 2026-12-21; needs a UX note for the quiz editor field and the learner start screen)
 - **As an** instructor **I want** each attempt to draw N random questions from a larger pool **so that** retakes test understanding rather than memory.
 - **Acceptance criteria**
   1. Given a quiz with 10 questions, When staff set "Questions per attempt" to 5 through `PUT /api/quizzes/:id` (`draw_count`), Then it returns 200 and `GET /api/quizzes/:id` for staff shows `draw_count: 5`. `draw_count` of 0 (the default for every existing quiz) means "use all questions", which is today's behaviour.
@@ -730,6 +871,40 @@ A possible fill without LMS-4: LMS-18 + LMS-17 + LMS-25 + LMS-22 (4) + LMS-6 (5)
   9. Given the learner quiz start and result screens, Then the learner sees "Question 1 of 5" style counts for the drawn set, and the review after submit shows only the drawn questions.
   10. Given a non-staff user, Then `PUT /api/quizzes/:id` with `draw_count` returns 403 (unchanged). `npm test` covers AC1 to AC7 and `test/e2e/` covers AC8 and AC9.
 - **Notes / out of scope:** Builds on the existing `quizzes` and `questions` tables: `quizzes.shuffle`, `max_attempts`, `pass_mark` and `quiz_attempts.answers` already exist. The "pool" is simply the quiz's own questions, so there is no separate bank entity. Schema (tech lead decides): idempotent `addColumn('quizzes', 'draw_count', ...)` and a column on `quiz_attempts` for the drawn question ids. Existing finished attempts have no stored draw and are graded as before (all questions). Out of scope: a shared bank across quizzes, tags or difficulty weighting, drawing per topic, and "no repeat of questions from the previous attempt".
+- **Design notes (tech-lead):** estimate 5 confirmed (schema, draw module, three quiz routes changed, editor and learner UI, e2e). UX: `docs/design/LMS-6-question-bank.md`.
+  - **Schema (`server/db.js`, idempotent; runs before the LMS-5 migrations):**
+    ```js
+    addColumn('quizzes', 'draw_count', 'draw_count INTEGER NOT NULL DEFAULT 0');   // 0 = all questions (today's behaviour)
+    addColumn('quiz_attempts', 'question_ids', 'question_ids TEXT');               // JSON [id,…] in display order; NULL = all questions (legacy attempts, draw_count 0)
+    ```
+  - **New module `server/quiz-draw.js`.** It has pure functions, no routes and no `db` (unit-testable with an injected RNG):
+    - `drawCountError(value, poolSize)` returns `null`, or the message `Questions per attempt must be between 1 and ${poolSize} (or 0 for all)`. The value is valid only if `Number.isInteger(value) && value >= 0 && value <= poolSize` (no coercion: `"5"`, `2.5`, `null` and `true` → error). For a quiz with no questions only `0` passes (A3).
+    - `drawIds(orderedIds, drawCount, shuffle, randomInt = crypto.randomInt)`. If `k = Math.min(drawCount, n)`, it does a partial Fisher–Yates over a copy, which gives a uniform draw without replacement (A3). With `shuffle = 0`, the drawn ids are re-sorted into quiz order. With `shuffle = 1`, the Fisher–Yates order is kept.
+    - `pickQuestions(rows, storedIds)` returns the rows in `storedIds` order and silently skips ids whose question was deleted after the draw.
+  - **`PUT /api/quizzes/:id`** (staff; learners still get 403, AC10): add `'draw_count'` to `QUIZ_FIELDS`. If `'draw_count' in b`, call `drawCountError(b.draw_count, SELECT COUNT(*) FROM questions WHERE quiz_id = ?)` and return 400 before the `UPDATE` (AC2, nothing saved). The m1 SQL guard already allows the `QUIZ_FIELDS.map(...)` form. `POST /api/modules/:id/quizzes` ignores `draw_count` (a new quiz has no questions).
+  - **`GET /api/quizzes/:id`**, new fields for every role (needed by the UX intro, resume and stats):
+    - `draw_count` (also comes through `item`).
+    - `questions_per_attempt`: `draw_count > 0 ? Math.min(draw_count, question_count) : question_count`.
+    - `open_attempt`: `{ id, started_at, deadline }` or `null`. `started_at` is ISO 8601 UTC (`isoTime(open.started_at)`). `deadline` is the ISO string (as the start route computes it) or `null` with no time limit. The UX "Resume assessment", "you started on…" and "time left" come from these.
+    - `question_count` stays the pool size. A learner still gets no `questions` array and never any `correct`.
+  - **`POST /api/quizzes/:id/start`.** The handler stays synchronous after `accessItem` (no `await`), so two concurrent starts cannot create two open attempts.
+    - Open attempt exists: return its stored draw (`pickQuestions(all, JSON.parse(question_ids))`), or today's all-questions behaviour when `question_ids IS NULL` (AC7, AC6).
+    - New attempt with `draw_count > 0`: ids = `drawIds(pool ids ORDER BY position, id, draw_count, shuffle)`, inserted with the attempt: `INSERT INTO quiz_attempts (user_id, quiz_id, question_ids) VALUES (?,?,?)`.
+    - New attempt with `draw_count = 0`: `question_ids` is NULL and the response is exactly today's (AC6). That includes today's per-call shuffle; the shuffle is not fixed by this story.
+    - Response: unchanged fields plus `question_count` (the length of `questions`). Options only, never `correct` (AC3).
+  - **`POST /api/attempts/:id/submit`:** grade `qs = question_ids ? pickQuestions(all, ids) : all`.
+    - Answers for questions not drawn are dropped before `answers` is stored, and are never credited (AC4).
+    - `max_points` is the sum over the drawn questions that still exist. If every drawn question was deleted, `max` is 0 → score 0 (existing guard).
+    - `review` lists only the drawn questions, in draw order (AC9).
+    - Resubmission still returns 400 (AC4).
+    - **Also wrap the `UPDATE quiz_attempts` and `recomputeProgress` in one `tx()`**, as LMS-20 did for heartbeats. LMS-5b issues path certificates inside `recomputeProgress`, and those must share the transaction (5b AC1).
+  - **Attempt rules unchanged:** `attempts_used` counts submitted attempts and `max_attempts` is checked before a new attempt is created (AC7).
+  - **Tests:**
+    - `test/quiz-draw.unit.test.js` (new). Use a seeded RNG: k distinct ids, all from the pool; `shuffle = 0` keeps quiz order; `k ≥ n` gives all ids. Uniformity: over 10 000 draws of 5 from 10 with a seeded LCG, each id's frequency is within ±5% of 0.5 (deterministic, so not flaky). `drawCountError` gets the full value table.
+    - `test/quiz-draw.test.js` (new, API) covers AC1–AC7 and AC10. For AC5, set `max_attempts = 0` and `pass_mark = 100`, then submit empty answers so the learner never passes; 20 attempts must give ≥ 2 distinct sets (failure probability ≈ 252⁻¹⁹). For AC4, forge an answer for a question that was not drawn and check `points` and `max_points`. For AC7, call `start` twice → same ids and order, and `attempts_used` is unchanged.
+    - The existing quiz tests in `test/api.test.js` (AC6) are not edited.
+    - e2e `test/e2e/question-bank.e2e.cjs` (QA) covers AC8 and AC9.
+  - **Risks:** (1) The old `sort(() => Math.random() - 0.5)` shuffle is biased. It stays for `draw_count = 0` because AC6 says "unchanged"; logged as Info for the backlog. (2) Questions added after an attempt started are not in that attempt (by design). (3) This is a `quiz_attempts` column, so no data migration is needed: legacy rows are NULL.
 
 ### LMS-5: Learning paths
 - **Type:** Story · **Priority:** Could · **Estimate:** 8 in total, tracked as LMS-5a (5) + LMS-5b (3) · **Status:** Split on 2026-12-21 into LMS-5a and LMS-5b (it was at the 8-point Definition of Ready limit). No work is tracked on this item; it stays as the parent record.
@@ -740,22 +915,44 @@ A possible fill without LMS-4: LMS-18 + LMS-17 + LMS-25 + LMS-22 (4) + LMS-6 (5)
 - **Notes / out of scope:** Sprint 3 candidate (stakeholder scope decision, 2026-12-01).
 
 ### LMS-5a: Learning paths: build a path, assign it and track its progress
-- **Type:** Story · **Priority:** Could · **Estimate:** 5 (PO guess; the tech lead confirms at Sprint 3 planning, and writes an ADR for the schema) · **Status:** Ready (criteria written 2026-12-21; needs a UX spec for the Paths screens)
+- **Type:** Story · **Priority:** Could · **Estimate:** **8** (re-estimated from 5 by the tech lead, Sprint 3 planning 2026-12-22: 7 routes, the extraction of the shared enrolment helper, a re-entrant `tx`, 3 tables, and 3 screens with keyboard reordering, focus management, a team tab and an assign form; see ADR-0007) · **Status:** Ready (criteria written 2026-12-21; needs a UX spec for the Paths screens)
 - **As an** admin / L&D **I want** to group published courses into an ordered learning path and assign the path to people **so that** a whole programme such as "New hire onboarding" is assigned and tracked as one.
 - **As a** learner **I want** to see my path and how far through it I am **so that** I know what to take next.
 - **Acceptance criteria**
   1. Given an admin or instructor, When they call `POST /api/paths` with `{ "title": "New hire onboarding", "course_ids": [3, 1, 2] }`, Then it returns 201 with the path and its courses in that order. A missing or blank title, an empty `course_ids`, a duplicate id, an unknown or unpublished course, or a non-integer id returns 400 with a specific message and nothing is saved. A learner or manager gets 403.
   2. Given a path, When staff call `PUT /api/paths/:id` with a new title or `course_ids`, Then the title and the order are updated, and learners already assigned keep their existing enrolments (removing a course from a path never deletes an enrolment). `DELETE /api/paths/:id` removes the path and its assignments but never enrolments. Unknown id returns 404.
   3. Given a path with 3 courses and `user_ids: [4, 5]`, When staff call `POST /api/paths/:id/assign` with an optional `due_date`, Then each user is enrolled in all 3 courses (reusing the `POST /api/enrollments` rules: a manager may only assign to their own team; the due date follows the LMS-11 validation, past dates allowed) in one transaction, and each user's assignment is recorded. A course the user is already enrolled in keeps its progress, and its due date is updated as `POST /api/enrollments` does today. A rejected request writes nothing for any user.
-  4. Given an assigned path, When a learner calls `GET /api/paths`, Then they see only their own paths, each with `progress` (the average of the progress of its courses, rounded to a whole percent, 0 to 100) and its courses in order with their own progress. Given a manager, Then they see their direct reports' paths in the report; staff see all paths.
+  4. Given an assigned path, When a learner calls `GET /api/paths`, Then they see only their own paths, each with `progress` (the average of the progress of its courses, rounded to a whole percent, 0 to 100) and its courses in order with their own progress. Given a manager, Then they see their direct reports' paths through `GET /api/paths/:id/assignments` (tightened 2026-12-22: it returns each assigned user with `progress` and per-course progress; a manager sees only direct reports, staff see everyone, a learner gets 403, an unknown path 404); staff see all paths.
   5. Given a path whose courses are 100%, 50% and 0%, Then `progress` is 50. Given one course in the path is later unpublished, Then it is left out of the average and the list, and the path stays assignable.
   6. Given the same user is assigned the same path twice, Then it is idempotent: no duplicate assignment, and no error.
   7. Given the Paths page (admin and instructor), Then staff can create, reorder (up and down buttons, not drag only), edit, delete and assign a path, with labelled fields, inline errors (`aria-invalid`, `aria-describedby`, focus) and no sideways scroll at 375px in light and dark mode. Given a learner, Then "My paths" lists each path with a progress bar and links to its courses.
   8. Given `npm test` covers AC1 to AC6 (including 403 for each non-staff role and the manager team rule) and `npm run e2e` covers AC7, and the existing suites stay green.
 - **Notes / out of scope:** Builds on `enrollments` (`UNIQUE (user_id, course_id)`), `POST /api/enrollments` (the due-date and team rules must be reused, not copied) and the existing course progress. Schema (tech lead decides): tables `paths`, `path_courses` (position) and `path_assignments`, in idempotent migrations. Out of scope: prerequisites or locking order (courses can be taken in any order), self-enrolment in a path, a path due date that differs per course, notifications for paths (the course-level LMS-3 reminders already fire for each enrolment), and a path certificate (LMS-5b).
+- **Design notes (tech-lead):** estimate **8**. Full design in **ADR-0007** (`docs/adr/0007-learning-paths.md`): schema §1, re-entrant `tx` §2, module boundaries §3, API and messages §4, assignment §5. UX: `docs/design/LMS-5-learning-paths.md`.
+  - **Files:**
+    - `server/db.js`: the `paths`, `path_courses`, `path_assignments` and `path_certificates` tables (all four created here, so 5b needs no second migration), and the re-entrant `tx`.
+    - `server/paths.js` (new): routes and logic.
+    - `server/server.js`: extract `assignment.{checkAssignees, parseDue, upsertEnrollment}` from `POST /api/enrollments` with behaviour unchanged, plus one `mountPaths({...})` call.
+    - `public/app.js` and `public/styles.css`: UI.
+  - **Decisions recorded in the ADR:**
+    - **Description column: yes** (UX keeps its optional field; ≤ 2000 characters).
+    - Progress is computed when read, over **published** courses only; a missing enrolment counts as 0.
+    - Managers see every path in `GET /api/paths` (they need them to assign) and only their direct reports in `/assignments`.
+    - Learners get **404** for a path they are not assigned (ids don't leak).
+    - A course added to a path later is **not** auto-enrolled for existing assignees; re-assigning is idempotent and fills the gaps.
+    - **PO to confirm:** a path assigned without a `due_date` **keeps** existing course due dates (A6). `POST /api/enrollments` overwrites them with NULL; that route is unchanged.
+  - **Fields the UX screens need** (all in ADR §4):
+    - `GET /api/paths`: `progress`, `completed`, `course_count`, `team.{assigned, completed}` (manager Team tab), `certificate_code` (5b banner).
+    - `GET /api/paths/:id`: `courses[].{progress, completed_at, due_date, enrolled, published}` (status badges, Overdue, Draft).
+    - `/assignments`: the learners table.
+  - **Tests:** `test/paths.test.js` (new) covers AC1–AC6, with 403 for every non-staff role on the builder routes and the manager team rule. **`test/enrollments.test.js` stays unedited and green** (proof that the extraction changed nothing). e2e `test/e2e/learning-paths.e2e.cjs` (QA) covers AC7.
+  - **Risks:**
+    - The extraction touches a baseline route (LMS-11 and BUG-3 rules): the tech-lead review diffs its behaviour against the enrollments tests.
+    - Assignment fan-out is users × ≤ 50 courses in one synchronous `tx`.
+    - Sequencing: `server.js` wiring comes after the LMS-6 quiz-route edits, and `db.js` after the LMS-6 columns.
 
 ### LMS-5b: Learning paths: path certificate
-- **Type:** Story · **Priority:** Could · **Estimate:** 3 (PO guess; the tech lead confirms) · **Status:** Ready after LMS-5a (criteria written 2026-12-21)
+- **Type:** Story · **Priority:** Could · **Estimate:** 3 (confirmed by the tech lead, Sprint 3 planning 2026-12-22; the table is created by LMS-5a's migration) · **Status:** Ready after LMS-5a (criteria written 2026-12-21)
 - **As a** learner **I want** a certificate when I complete a whole learning path **so that** I can show that I finished the programme.
 - **Acceptance criteria**
   1. Given a learner assigned a path of 3 courses who has completed 2, When they complete the third (progress reaches 100%), Then exactly one path certificate is issued for that user and path, with a unique code and an issue date, in the same transaction as the course completion.
@@ -764,5 +961,150 @@ A possible fill without LMS-4: LMS-18 + LMS-17 + LMS-25 + LMS-22 (4) + LMS-6 (5)
   4. Given `GET /api/certificates/verify/:code` (no auth), When the code belongs to a path certificate, Then it returns the learner name, the path title, the courses it covered and the issue date. An unknown code returns 404 as today. Course certificate verification is unchanged.
   5. Given a path with a course that is later unpublished or removed from the path after the learner finished the others, Then the certificate is issued when all courses that are still in the path and published are complete. A path with no remaining published courses never issues a certificate.
   6. Given the learner's certificates page and the public verify page, Then a path certificate shows the path title and the list of courses, and works at 375px in light and dark mode, with all output escaped through `esc()`.
-  7. Given `npm test` and `npm run e2e` cover AC1 to AC6, and the existing course certificate journey stays green.
+  7. Given `npm test` and `npm run e2e` cover AC1 to AC6 and AC8, and the existing course certificate journey stays green.
+  8. (Added 2026-12-22, assumption A7.) Given a learner who has already completed every published course of a path, When staff assign that path to them, Then the path certificate is issued in the assignment transaction, once. Given a learner with no assignment of the path, Then no path certificate is ever issued for them, even if they completed the same courses.
+  9. (Added 2026-12-22.) Given a course certificate policy change in Sprint 4 (LMS-32), Then a path certificate follows whatever makes a course "complete"; this item adds no separate rule.
 - **Notes / out of scope:** Depends on LMS-5a. Builds on `certificates` (`UNIQUE (user_id, course_id)`, so path certificates need their own table) and the existing certificate verify route. Out of scope: revoking a path certificate, PDF download, and certificate templates.
+- **Design notes (tech-lead):** estimate 3 confirmed. Design in **ADR-0007** §1 (the `path_certificates` table with a title and course snapshot; code `P` + 12 upper-case hex characters, which cannot collide with course codes) and §6 (issuance triggers).
+  - **Files:**
+    - `server/paths.js`: `issuePathCertificates`, `onCourseChanged`, `listPathCertificates`, `verifyPathCertificate`.
+    - `server/server.js`:
+      - the hook at the end of `recomputeProgress` when `pct === 100`;
+      - wrap `POST /api/lessons/:id/complete` in `tx`;
+      - call `onCourseChanged` after `PUT`/`DELETE /api/courses/:id`;
+      - merge the path rows into `GET /api/certificates` (course rows gain `kind: 'course'`) and into verify.
+    - `public/app.js` and `public/styles.css`: the certificate list, the `#/certificate/:code` view and the path-page banner.
+  - **Same transaction (AC1):** every caller that can complete a course runs `recomputeProgress` inside a `tx`:
+    - heartbeat: already does;
+    - quiz submit: wrapped by LMS-6;
+    - lesson complete: wrapped here;
+    - assignment: ADR §5.
+    
+    `tx` is re-entrant (ADR §2), so nesting is safe.
+  - **Verify (AC4):** course codes return exactly today's response. Path codes return `{ kind: 'path', code, issued_at, name, path_title, courses: [{ id, title }] }` from the snapshot. Unknown codes → 404.
+  - **UX copy fix:** codes are **not** case-sensitive (verify upper-cases its input), so the 404 copy must not say "Codes are case-sensitive". The frontend uses "Check the code and try again."
+  - **Tests:** `test/path-certificates.test.js` (new) covers AC1–AC5 and AC8, including a scratch-copy mutation proving the certificate rolls back with the completion. The existing course certificate tests stay unedited. e2e `test/e2e/path-certificates.e2e.cjs` (QA) covers AC6.
+  - **Risk:** the hook adds one query to every course completion. A bug in it would break completion itself, because it sits in the same `tx`. Mitigation: `issuePathCertificates` only does SELECTs plus an `INSERT OR IGNORE`, and is covered by the existing completion tests running green.
+
+---
+## Sprint 4 outline (video providers; DESIGN FIRST, BUILD ONLY AFTER THE STAKEHOLDER'S COMPLIANCE APPROVAL)
+**Proposed Sprint 4 goal (not approved, not planned):** Let staff turn a public YouTube playlist into a course of individual lessons that learners watch through a privacy-friendly embedded player, with the LMS still the only authority on progress, completion and certificates.
+
+**Gate.** Every item LMS-26 to LMS-33 is **Blocked until compliance approval**. Before any of them is built, the tech lead's documents must exist and the stakeholder must review them: `docs/adr/0006-video-provider-architecture.md` (the design, written in parallel with this plan) and `docs/compliance/video-embedding-risk-register.md` (the outstanding GDPR, cookie, tracking, terms-of-service and security risks). The criteria below are **high-level**: the PO rewrites them as precise Given/When/Then after ADR-0006 and the stakeholder's answers to the open questions above. Estimates are rough PO guesses; the tech lead re-estimates after ADR-0006.
+
+**Size warning.** The eight items total about 31 points against a capacity of 20. At Sprint 4 planning the team takes a first slice (suggested: LMS-33, LMS-26, LMS-27, LMS-28, LMS-29 = 20) and carries LMS-30, LMS-31, LMS-32 into Sprint 4b or later; analytics (LMS-34) moves back if needed. LMS-30 is stakeholder-visible value ("progress in the dashboard, resume"), so the tech lead may prefer to cut LMS-28 (playlist import, if it needs the YouTube API) to a manual "paste video links" slice instead.
+
+**Requirements that apply to every Sprint 4 item (stakeholder, 2026-12-22):** the LMS stays the source of truth for enrolments, progress, assessments and certificates; the provider only delivers video; the staff-entered duration stays authoritative for completion (LMS-16 and LMS-20 rules stay: server-capped heartbeat, fail closed); public videos only; official embedded player in Privacy-Enhanced Mode where appropriate; never download, modify or rehost a video; never send the LMS token or credentials to a third party (the player must not run with the LMS bearer token in reach, ADR-0004 question 1); no embedded content loads before the consent rule is met; never bypass a video that disallows embedding; handle ads, removed and region-blocked videos; follow the YouTube developer policies, including the ban on incentivised viewing; no certificate merely because a video finished playing (LMS-32).
+
+### LMS-26: Video-provider abstraction (server and client)
+- **Type:** Story · **Priority:** Must (for Sprint 4) · **Estimate:** 5 (rough) · **Status:** New. **Blocked until compliance approval** (design in ADR-0006).
+- **As an** admin / L&D **I want** video lessons to go through a provider interface **so that** YouTube is the first provider and others can be added later without redesigning the LMS.
+- **Acceptance criteria (high level)**
+  1. Given a lesson with a `video_provider` (existing uploads are provider `upload`), When it is saved or opened, Then the server picks the provider's URL parser and the client picks the provider's player adapter from a registry; an unknown provider is rejected with 400 and nothing is saved.
+  2. Given the existing uploaded-video lessons, When the refactor ships, Then their behaviour is unchanged: the Sprint 1 anti-skip journey and `test/video-integrity.test.js` stay green with no edit.
+  3. Given a provider adapter, Then it exposes only what the LMS needs (play state, current time, position restore, error) and never receives the LMS token; the server heartbeat contract (`watched_delta`, cap, 90% rule) is unchanged.
+  4. Given a new provider is added in a test, Then it needs a parser, an adapter and a registry entry only (no change to progress, enrolment or certificate code).
+- **Notes / out of scope:** Replaces the shared parts of LMS-4a/4b. Schema change (provider column) is an idempotent migration. Depends on: ADR-0006, compliance approval.
+
+### LMS-27: YouTube provider with Privacy-Enhanced embed and consent gate
+- **Type:** Story · **Priority:** Must (for Sprint 4) · **Estimate:** 5 (rough) · **Status:** New. **Blocked until compliance approval** (consent approach is open question 4).
+- **As a** learner **I want** to choose to load a YouTube video **so that** nothing from YouTube loads on my device without my knowledge.
+- **As an** admin / L&D **I want** only the official embed, in Privacy-Enhanced Mode, from a validated video id **so that** we stay within YouTube's terms and our privacy duties.
+- **Acceptance criteria (high level)**
+  1. Given a YouTube lesson, When the page opens, Then no request goes to a YouTube or Google host until the learner has met the consent rule chosen by the stakeholder; the placeholder explains what loads and links to the privacy notice.
+  2. Given consent, Then the player is the official embed built from the parsed video id on `youtube-nocookie.com`, never from the stored raw URL, and playback does not autostart. The LMS never downloads, proxies or rehosts the video, and no LMS token or credential is reachable by the embedded content.
+  3. Given a video whose owner disabled embedding, Then the lesson shows the failure message of LMS-31 and the LMS does not offer a workaround.
+  4. Given the stubbed player in e2e, Then all of this runs offline (no request reaches a vendor from CI).
+- **Notes / out of scope:** Reuses the URL rules of LMS-4a. Decision needed first: the consent mechanism (open question 4). Out of scope: Vimeo (LMS-36), live streams, Shorts, hiding the vendor controls.
+
+### LMS-28: YouTube playlist import
+- **Type:** Story · **Priority:** Must (for Sprint 4) · **Estimate:** 5 (rough; **approach pending the tech lead's options in ADR-0006** and open question 2) · **Status:** New. **Blocked until compliance approval** and the API-dependency decision.
+- **As an** instructor **I want** to paste a public YouTube playlist URL when I create a course **so that** I do not add each video by hand.
+- **Acceptance criteria (high level)**
+  1. Given a valid public playlist URL, When staff submit it while creating a course, Then the server reads the playlist's video ids and titles (by the approach chosen in ADR-0006) and returns a preview list; nothing is saved until staff confirm.
+  2. Given a private, empty, missing or malformed playlist, or one that the approach cannot read, Then staff see a specific error and nothing is saved.
+  3. Given a playlist larger than the agreed limit, Then the import is refused or capped with a clear message (the limit is set in ADR-0006).
+  4. Given the import, Then the LMS stores only ids, titles and staff-entered values: it never downloads or stores video files, and any API key stays server-side.
+- **Notes / out of scope:** Staff-only (403 for others). If no API is allowed, this item may become "paste a list of video links". Out of scope: channels, re-syncing a playlist when YouTube changes it.
+
+### LMS-29: Automatic lesson creation and staff editing
+- **Type:** Story · **Priority:** Must (for Sprint 4) · **Estimate:** 3 (rough) · **Status:** New. **Blocked until compliance approval.** Depends on LMS-26 and LMS-28.
+- **As an** instructor **I want** one lesson created for each imported video, which I can then edit **so that** the course is ready quickly and still correct.
+- **Acceptance criteria (high level)**
+  1. Given a confirmed import of N videos, When staff save, Then the course has N video lessons in playlist order, in one transaction, each with provider `youtube`, the title from the playlist and no duration unless staff entered one.
+  2. Given the created lessons, When staff edit a title, description or duration, Then it saves under the existing rules (LMS-16: a video lesson needs a duration above 0 and up to 86400, entered by staff and authoritative). The provider's reported length may pre-fill the field but staff confirm it.
+  3. Given a lesson still without a duration, Then it shows "No length set" (LMS-22) and the course cannot give a completion until staff fix it (fail closed, as today).
+  4. Given the same video appears twice in a playlist, Then two lessons are created or the duplicate is flagged (decided in ADR-0006).
+- **Notes / out of scope:** Course publishing rules are unchanged.
+
+### LMS-30: Learner progress, resume and dashboard for provider lessons
+- **Type:** Story · **Priority:** Must (for Sprint 4) · **Estimate:** 5 (rough) · **Status:** New. **Blocked until compliance approval.** Depends on LMS-26 and LMS-27.
+- **As a** learner **I want** each video as its own lesson with my progress saved and resumed **so that** I can continue where I stopped and see how far through the course I am.
+- **Acceptance criteria (high level)**
+  1. Given a YouTube lesson, When the learner watches at normal speed past 90% of the staff duration, Then the lesson completes through the unchanged server-capped heartbeat; seeking to the end or playing faster than the cap does not complete it.
+  2. Given a saved `last_position`, When the learner reopens the lesson, Then the player resumes there (after consent).
+  3. Given the learner's dashboard and course page, Then lesson progress and overall course progress show for provider lessons exactly as for uploads, and the LMS (not the provider) is the only source of these numbers.
+  4. Given the player cannot report time (blocked, removed, offline), Then no credit is given and the learner keeps their earlier progress.
+- **Notes / out of scope:** No certificate logic here (LMS-32). Ads and unplayable states: LMS-31.
+
+### LMS-31: Provider failure states: ads, removed, region-blocked, embedding disabled
+- **Type:** Story · **Priority:** Must (for Sprint 4) · **Estimate:** 3 (rough) · **Status:** New. **Blocked until compliance approval.**
+- **As a** learner **I want** a clear message when a video cannot be played **so that** I know whom to ask and I am not blocked without explanation.
+- **As an** instructor **I want** to see which lessons are unplayable **so that** I can replace them.
+- **Acceptance criteria (high level)**
+  1. Given the player reports a removed, private, region-restricted or embedding-disabled video, Then the learner sees `This video can't be played. Ask your instructor to check the lesson.`, no credit is given and there are no uncaught page errors.
+  2. Given an ad plays inside the official player, Then ad time earns no extra credit and does not break the heartbeat (credit still follows the server cap on real playback); the LMS neither blocks nor skips ads.
+  3. Given a lesson that fails for a learner, Then the LMS never offers a bypass (no direct file, no alternative embed) and staff can replace the video by editing the lesson.
+- **Notes / out of scope:** Accepted risk from ADR-0004 question 4 (vendor-side failures can stop completion until staff fix it) is **still open** for the stakeholder. Out of scope: automatic link checking.
+
+### LMS-32: Certificates must not be awarded merely because a video finished (policy; stakeholder decision needed)
+- **Type:** Story · **Priority:** Must (for Sprint 4; the stakeholder requirement) · **Estimate:** 3 (rough) · **Status:** New. **Blocked on a stakeholder decision**, then on compliance approval. **The PO has not decided the policy.**
+- **As an** admin / L&D **I want** a certificate to show real learning, not just that a video played **so that** compliance records stay defensible (and viewing is never rewarded in a way that conflicts with the YouTube developer policies on incentivised viewing).
+- **Stakeholder requirement (2026-12-22):** do not automatically award certificates simply because a video has finished playing.
+- **Today's behaviour (facts from the code and LMS-16/LMS-20):** a course reaches 100% and `certificates` gets a row when every lesson is complete; a video lesson completes when 90% of the staff-set length is credited by the capped heartbeat; a course with only video lessons can therefore certify on viewing alone. Quizzes issue no certificate by themselves.
+- **Proposal for the stakeholder (not decided):** add a course-level setting **"Certificate requires a passed assessment"** (`courses.certificate_requires_quiz`). When on, the certificate is issued only when all lessons are complete **and** at least one quiz of the course is passed (the course must contain a quiz to be publishable with the setting on). When off, behaviour is as today.
+  - **Impact on existing courses:** default **off** for every existing course (no certificate or past completion changes, consistent with the no-revocation decision). Existing video-only courses keep certifying on viewing until staff switch the setting on. A course with the setting on and no quiz cannot issue a certificate, so the editor must warn staff. Open choices for the stakeholder: whether new courses and every playlist-imported course default to **on**, whether the default should be on organisation-wide with an opt-out, and whether already-earned certificates stay valid when a course is switched on (proposed: yes).
+  - Path certificates (LMS-5b) follow the course rule automatically.
+- **Acceptance criteria (draft, to be tightened after the decision)**
+  1. Given a course with the setting on, a learner who completes every lesson but has no passed quiz, Then the course shows 100% lesson progress, no certificate is issued, and the learner sees what is still required.
+  2. Given the same learner passes the quiz, Then exactly one certificate is issued once.
+  3. Given a course with the setting off, Then behaviour is unchanged (existing tests stay green).
+  4. Given staff switch the setting on for a course with no quiz, Then the editor shows a warning and saving is refused or warned (decided with the stakeholder).
+- **Notes / out of scope:** Needs a UX note and a README/API update. Schema: one idempotent `addColumn`.
+
+### LMS-33: Compliance approval gate and privacy documentation
+- **Type:** Spike / Tech debt · **Priority:** Must (for Sprint 4) · **Estimate:** 2 (rough) · **Status:** New. Starts as soon as ADR-0006 and the risk register are delivered.
+- **As the** stakeholder **I want** a recorded compliance review before any embedded third-party content ships **so that** the LMS does not create a legal, GDPR, copyright, privacy or security problem.
+- **Acceptance criteria (high level)**
+  1. Given `docs/adr/0006-video-provider-architecture.md` and `docs/compliance/video-embedding-risk-register.md`, Then each risk has an owner, a mitigation and a status, and the YouTube developer policies (including incentivised viewing), the embedded-player terms, the GDPR and cookie position and the privacy notice text are each reviewed and recorded.
+  2. Given the stakeholder's review, Then the approval, its date and its conditions are written in the risk register and in this backlog (the four open questions answered), and **only then** do LMS-26 to LMS-32 change from Blocked to Ready.
+  3. Given a risk that is not accepted, Then the affected item stays Blocked or is cut, and the reason is recorded.
+- **Notes / out of scope:** No product code. Also covers ADR-0004 questions 1, 2 and 4, which remain unanswered.
+
+## Sprint 5 outline (not planned; revisit after Sprint 4)
+**Proposed Sprint 5 goal (not approved):** Give L&D and managers organisation-wide learning analytics and exportable reports, and prove the provider architecture by adding a second video provider.
+
+### LMS-34: Advanced learning analytics
+- **Type:** Story · **Priority:** Could · **Estimate:** 5 (rough) · **Status:** New (outline only)
+- **As an** admin / L&D **I want** completion trends, overdue rates by team and course, quiz pass rates and time-to-complete **so that** I can see where training is working or failing.
+- **Acceptance criteria (high level):** Given the existing enrolments, progress, attempts and certificates, When an admin or L&D user opens Analytics, Then the figures are computed server-side, scoped by role (a manager sees only their team), match the figures on the existing dashboard and course report for the same data, and work at 375px in light and dark mode.
+
+### LMS-35: Reporting and CSV export
+- **Type:** Story · **Priority:** Could · **Estimate:** 3 (rough) · **Status:** New (outline only)
+- **As a** manager or admin **I want** to export a compliance report (who is assigned, due, overdue, complete) as CSV **so that** I can hand it to an auditor.
+- **Acceptance criteria (high level):** Given a manager or admin, When they export, Then the file contains only users and courses they may see, cells that begin with `=`, `+`, `-` or `@` are neutralised against spreadsheet formula injection, and a learner gets 403.
+
+### LMS-36: Additional video provider (Vimeo first)
+- **Type:** Story · **Priority:** Could · **Estimate:** 3 (rough) · **Status:** New (outline only). Depends on LMS-26 and a fresh compliance review for the new vendor.
+- **As an** instructor **I want** to use Vimeo links as lessons **so that** I can use the videos the company already hosts there.
+- **Acceptance criteria (high level):** Given the provider registry of LMS-26, When a Vimeo adapter and parser are added, Then LMS-4b's criteria hold (privacy mode `dnt=1`, consent gate, server-capped progress, no change to progress or certificate code), and the vendor's risks are added to the risk register before the build.
+
+### LMS-38: Validate `manager_id` on user create and edit
+- **Type:** Bug · **Severity:** Minor · **Priority:** Could · **Estimate:** 1 (rough; tech lead's design for it is in the LMS-25 block) · **Status:** New (split off LMS-25 AC5 on 2026-12-22; not in Sprint 3)
+- **As an** admin **I want** an invalid manager rejected when I create or edit a user **so that** nobody ends up reporting to a missing user or to themselves.
+- **Acceptance criteria (draft):** Given `POST /api/users` or `PUT /api/users/:id` with a `manager_id` that is an unknown user id, the user's own id, or a non-integer such as `"5"`, Then it returns 400 with a specific message and nothing is saved; a valid id, `null` or an omitted field behaves as today. The tech lead's draft criteria and tests from the LMS-25 design block are the starting point; open choices (must the manager have role manager or admin?) are decided when the story is refined.
+
+### LMS-37: Shared question bank across quizzes
+- **Type:** Story · **Priority:** Could · **Estimate:** 5 (rough) · **Status:** New (outline only; split off LMS-6 under assumption A1)
+- **As an** instructor **I want** a bank of questions shared by several quizzes **so that** I write each question once.
+- **Acceptance criteria (high level):** Given a bank with tagged questions, When staff build a quiz from the bank (all, or N drawn per attempt), Then LMS-6's draw rules apply, editing a bank question follows an agreed versioning rule for past attempts, and correct answers never reach learners. Needs a design note before it is Ready.
