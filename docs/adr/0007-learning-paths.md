@@ -110,7 +110,7 @@ Path certificates are issued inside `recomputeProgress`, and assignment calls `r
 ### 5. Assignment semantics (5a AC3, AC6; A6)
 
 - Assignment runs in **one `tx`**: for each user and each **published** path course, `upsertEnrollment`; then `INSERT … ON CONFLICT(path_id, user_id) DO UPDATE SET due_date = COALESCE(excluded.due_date, path_assignments.due_date)`; then `recomputeProgress` for each new enrolment; then `issuePathCertificates(user)` (5b AC8 / A7). A rejected request writes nothing for any user.
-- **Due dates (PO to confirm; A6 is applied over a literal reading of AC3).**
+- **Due dates (A6, accepted by the PO on 2026-12-22).**
   - With a `due_date`, every path course enrolment gets that date, as `POST /api/enrollments` does.
   - **Without** one, existing enrolments **keep** their due date (`keepDueWhenNull`) and new enrolments get none. `POST /api/enrollments` overwrites the date with NULL in that case, but A6 says assigning a path never removes or reduces anything.
 - **Unpublished courses** in the path are not enrolled. If one is published again later, it counts again (it shows as 0% until the user enrols or the path is re-assigned).
@@ -165,7 +165,11 @@ Certificates are **never revoked** (5b out of scope; ADR-0005 decision 2 applies
   - 403 for learners and managers on the builder routes.
   - The manager team rule on `assign`.
   - Idempotent `assign`.
-  - The due-date `keep`/`set` cases.
+  - Due dates, both A6 cases:
+    - **(a) without `due_date`:** a user already enrolled in a path course with due date D keeps D after assignment, and a newly created enrolment has `due_date` NULL.
+    - **(b) with `due_date` X:** every path course enrolment of each user, existing or new, has X, and `path_assignments.due_date` = X.
+    - **Re-assigning:** without a date after (b), X is kept; with a new date Y, Y is set everywhere.
+    - **Invalid date:** 400 with the LMS-11 message, and nothing written.
   - An unpublished course excluded from progress.
   - `DELETE` keeps enrolments.
 - `test/path-certificates.test.js` (5b AC1–AC5, AC8):

@@ -159,6 +159,9 @@ function addColumn(table, column, ddl) {
 // LMS-7 / ADR-0003: account lockout state. locked_until is SQLite UTC 'YYYY-MM-DD HH:MM:SS'; NULL = not locked.
 addColumn('users', 'failed_logins', 'failed_logins INTEGER NOT NULL DEFAULT 0');
 addColumn('users', 'locked_until', 'locked_until TEXT');
+// LMS-6: questions drawn per attempt (0 = all) and the drawn ids stored with each attempt (JSON; NULL = all questions).
+addColumn('quizzes', 'draw_count', 'draw_count INTEGER NOT NULL DEFAULT 0');
+addColumn('quiz_attempts', 'question_ids', 'question_ids TEXT');
 // LMS-7 / ADR-0003: admin-issued single-use reset links. Only sha256(token) is stored.
 db.exec(`
 CREATE TABLE IF NOT EXISTS password_resets (

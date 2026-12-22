@@ -6,6 +6,10 @@ const fmtDate = (d) => d ? new Date(String(d).includes('T') ? d : String(d).repl
 const fmtTime = (s) => { s = Math.round(s || 0); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const today = () => new Date().toISOString().slice(0, 10);
 
+/** LMS-17: length-only client check for the user form (whitespace-only is LMS-19, stretch). Never trims what is sent. */
+const pwShort = (v) => v.length > 0 && v.length < 6;
+const ROLE_LABELS = [['learner', 'Learner'], ['manager', 'Manager'], ['instructor', 'Instructor'], ['admin', 'Admin']];
+
 /** Same rule as the server (LMS-10): trimmed, at most 254 chars, one @, a dot in the domain, no spaces. */
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const validEmail = (v) => v.length <= 254 && EMAIL_RE.test(v);
@@ -869,11 +873,20 @@ on('/people', async (view) => {
         <button class="btn sm" data-reset="${u.id}" aria-label="Create reset link for ${esc(u.name)}">Create reset link</button>
         ${u.locked ? `<button class="btn sm" data-unlock="${u.id}" aria-label="Unlock ${esc(u.name)}${lockUntil(u.locked_until) ? ` (locked until ${esc(lockUntil(u.locked_until))})` : ''}">Unlock</button>` : ''}</div></td>` : ''}</tr>`).join('')}</tbody></table></div>`;
   const form = (u = {}) => {
+    // LMS-17/18/25 (UX spec docs/design/LMS-17-18-25-user-forms.md): password hint/error, admin password-change warning, role error.
+    const self = !!u.id && u.id === state.user.id;
+    const first = String(u.name || '').trim().split(/\s+/)[0] || 'this user';
     $('#userForm').innerHTML = `<form class="card" id="uf" style="margin-bottom:1rem"${u.id ? '' : ' novalidate'}><h3>${u.id ? 'Edit user' : 'New user'}</h3><div class="form-grid">
       <div class="field"><label for="ufName">Name</label><input id="ufName" name="name" required value="${esc(u.name || '')}"></div>
       <div class="field"><label for="ufEmail">Email</label><input id="ufEmail" name="email" type="email" required autocapitalize="none" spellcheck="false" value="${esc(u.email || '')}" ${u.id ? 'disabled' : ''}>${u.id ? '' : '<div class="field-error" id="ufEmailErr"></div>'}</div>
-      <div class="field"><label for="ufPw">${u.id ? 'New password (optional)' : 'Password'}</label><input id="ufPw" name="password" autocomplete="new-password" type="password" ${u.id ? '' : 'required'}></div>
-      <div class="field"><label for="ufRole">Role</label><select id="ufRole" name="role">${['learner', 'manager', 'instructor', 'admin'].map(r => `<option ${u.role === r ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
+      <div class="field"><label for="ufPw">${u.id ? 'New password (optional)' : 'Password'}</label><input id="ufPw" name="password" autocomplete="new-password" type="password" aria-describedby="ufPwHint" ${u.id ? '' : 'required'}>
+        <div class="field-error" id="ufPwErr"></div>
+        <div class="field-hint" id="ufPwHint">${u.id ? 'At least 6 characters. Leave empty to keep the current password.' : 'At least 6 characters.'}</div>
+        ${u.id ? `<div class="alert warn small" id="ufPwWarn" hidden>${self
+          ? 'Saving signs you out on your other devices. You stay signed in here.'
+          : `Saving signs ${esc(first)} out on every device and cancels any reset link you sent them. They'll need this new password to sign in.`}</div>` : ''}</div>
+      <div class="field"><label for="ufRole">Role</label><select id="ufRole" name="role">${ROLE_LABELS.map(([r, t]) => `<option value="${r}" ${(u.role || 'learner') === r ? 'selected' : ''}>${t}</option>`).join('')}</select>
+        <div class="field-error" id="ufRoleErr"></div></div>
       <div class="field"><label for="ufMgr">Manager</label><select id="ufMgr" name="manager_id"><option value="">—</option>${managers.filter(m => m.id !== u.id).map(m => `<option value="${m.id}" ${u.manager_id === m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></div>
       <div class="field"><label for="ufDept">Department</label><input id="ufDept" name="department" value="${esc(u.department || '')}"></div>
       <div class="field"><label for="ufJob">Job title</label><input id="ufJob" name="job_title" value="${esc(u.job_title || '')}"></div>
@@ -883,8 +896,20 @@ on('/people', async (view) => {
     const emailIn = $('#ufEmail');
     const emailErr = (msg) => { setFieldError(emailIn, 'ufEmailErr', msg); emailIn.focus(); };
     if (!u.id) emailIn.addEventListener('input', () => setFieldError(emailIn, 'ufEmailErr', ''));
+    const pwIn = $('#ufPw'), roleIn = $('#ufRole'), pwWarn = $('#ufPwWarn'), save = $('#ufSave');
+    const pwErr = (msg) => { setFieldError(pwIn, 'ufPwErr', msg); pwIn.focus(); };
+    const roleErr = (msg) => { setFieldError(roleIn, 'ufRoleErr', msg); roleIn.focus(); };
+    // Save label: "Save and sign out {first}" while an admin is setting someone else's password (UX §4).
+    const saveLabel = () => (pwWarn && !pwWarn.hidden && !self ? `Save and sign out ${first}` : 'Save');
+    pwIn.addEventListener('input', () => {
+      setFieldError(pwIn, 'ufPwErr', '');
+      if (pwWarn) { pwWarn.hidden = !pwIn.value; describedBy(pwIn, 'ufPwWarn', !!pwIn.value); }
+      if (!save.disabled) save.textContent = saveLabel();
+    });
+    roleIn.addEventListener('change', () => setFieldError(roleIn, 'ufRoleErr', ''));
     $('#uf').onsubmit = async (e) => {
       e.preventDefault();
+      if (save.disabled) return;
       const b = Object.fromEntries(new FormData(e.target));
       b.manager_id = b.manager_id ? Number(b.manager_id) : null;
       if (u.id) { b.active = !!e.target.active.checked; if (!b.password) delete b.password; }
@@ -894,16 +919,23 @@ on('/people', async (view) => {
         if (v && !validEmail(v)) return emailErr('Enter a valid email address');
         setFieldError(emailIn, 'ufEmailErr', '');
       }
+      // LMS-17: length-only client check after email (LMS-25 order). Empty Add password goes to the server's "required" message.
+      if (pwShort(String(b.password || ''))) return pwErr('Use at least 6 characters.');
+      setFieldError(pwIn, 'ufPwErr', ''); setFieldError(roleIn, 'ufRoleErr', '');
+      const pwChanged = !!(u.id && b.password);
       // UX m4: busy state so a double click cannot send a second POST (which would get a false 409).
-      const save = $('#ufSave');
-      if (save.disabled) return;
       save.disabled = true; save.textContent = 'Saving…';
-      try { await api(u.id ? `/api/users/${u.id}` : '/api/users', { method: u.id ? 'PUT' : 'POST', body: b }); toast('Saved'); router(); }
+      try { await api(u.id ? `/api/users/${u.id}` : '/api/users', { method: u.id ? 'PUT' : 'POST', body: b }); }
       catch (err) {
-        save.disabled = false; save.textContent = 'Save';
+        save.disabled = false; save.textContent = saveLabel();
         if (!u.id && (err.status === 409 || (err.status === 400 && /valid email/i.test(err.message)))) return emailErr(err.message);
-        toast(err.message);
+        if (err.status === 400 && /^Password must/.test(err.message)) return pwErr(err.message);
+        if (err.status === 400 && /^Role must/.test(err.message)) return roleErr(err.message);
+        return toast(err.message);
       }
+      toast(!pwChanged ? 'Saved' : self ? 'Password changed. Your other sessions are signed out.'
+        : `Password changed. ${u.locked ? `${u.name} is unlocked. ` : ''}${u.name} is signed out everywhere, and any reset link you sent them no longer works.`);
+      router();
     };
   };
   const ab = $('#addBtn'); if (ab) ab.onclick = () => form();

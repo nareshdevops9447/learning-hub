@@ -81,7 +81,7 @@ Also unchanged: past due dates are accepted and shown overdue at once (decided 2
 1. **LMS-25 AC5 (`manager_id` check) is declined** (see LMS-25), so LMS-25 is **1 point** again and the total is **21**. The check is not part of the stakeholder's "role validation" and is split into LMS-38 (Could, later).
 2. **LMS-19 (whitespace-only passwords, 1) becomes the stretch item.** It is the only item the stakeholder said to fold in "if it fits", it runs last in the serial user-route chain, and it is the cheapest cut. **Committed = 20:** LMS-18 (1), LMS-17 (1), LMS-25 (1), LMS-22 (1), LMS-6 (5), LMS-5a (8), LMS-5b (3). **Stretch = LMS-19 (1), done only if the user-route tasks finish early.** Expected total with the stretch is 21, one point above the best past velocity; that is an accepted risk, not a plan to burn 21.
 3. **LMS-5b (path certificate) is stakeholder-named scope** ("Learning Paths, Certificates"). It is **not** demoted to a stretch. **Scope-cut order if the sprint runs short:** (a) LMS-19 first (already the stretch); (b) LMS-24 and LMS-21 stay out of the sprint entirely (no spare capacity, so the earlier "spare 2 points" fill is **cancelled**); (c) only if LMS-5a is badly late, **LMS-5b moves to Sprint 4 as the last cut** and the stakeholder is told at once. LMS-5a is never cut without LMS-5b. LMS-18, 17, 25 and 22 (stakeholder priorities 1 and 2) and LMS-6 are never cut.
-4. **Assumption A6 is accepted** (see below). Tech-lead note recorded: **register and reset now reject a non-string password such as the number `123456` with 400** (they used to coerce it); the UI always sends strings and no baseline test sends a non-string, so this is accepted as a deliberate side effect of LMS-17/LMS-19 (LMS-19 only if pulled in; the tech lead's design already includes it for the four routes, so the PO treats it as stretch scope only in the schedule).
+4. **Assumption A6 is accepted** (see below). Tech-lead note recorded: **register and reset reject a non-string password such as the number `123456` with 400 (they used to coerce it) ONLY if LMS-19 is built.** LMS-17 is length-only and changes `POST /api/users` only. If LMS-19 is cut, register and reset behave as today. The UI always sends strings and no baseline test sends a non-string.
 
 *Older text below this box was written before the tech-lead estimates; where it disagrees with the box (totals, spare capacity, LMS-19 as committed, LMS-5a 5 points, LMS-25 1 point with AC5), the box wins.*
 
@@ -726,14 +726,17 @@ A possible fill without LMS-4: LMS-18 + LMS-17 + LMS-25 + LMS-22 (4) + LMS-6 (5)
   4. Given the admin "Add user" form with a password shorter than 6 characters, When the admin submits, Then the message is shown inline under the password field (same pattern as LMS-10), and no user is created.
 - **Notes / out of scope:** Source: QA test plans for Sprint 2 (`POST /api/users` accepts passwords shorter than 6 characters). Register, reset and `PUT /api/users/:id` (LMS-9) already enforce the rule. Existing accounts with short passwords are not forced to change (out of scope).
 - **Design notes (tech-lead):** estimate 1 confirmed. `server/server.js` (`POST /api/users`), `public/app.js` (Add-user form). No schema change.
-  - **One shared validator for all four password routes**, added by this item (LMS-19 then extends it): `const passwordOk = (p) => typeof p === 'string' && p.length >= 6;` placed next to `normEmail`. Each route keeps its own message. LMS-19 adds `&& /\S/.test(p)` in this one place.
+  - **Validator, structured so LMS-19 (the stretch) can be cut cleanly (2026-12-22):**
+    - This item adds `const passwordOk = (p) => typeof p === 'string' && p.length >= 6;` next to `normEmail` and uses it **only in `POST /api/users`**.
+    - `PUT /api/users/:id` keeps its existing LMS-9 inline check (same semantics). `POST /api/auth/register` and `POST /api/auth/reset` are **not touched** by this item, so their current coercion of non-string passwords is unchanged.
+    - Everything LMS-19 adds (the `/\S/` rule, using `passwordOk` in register, reset and `PUT`, and with it the non-string rejection on register and reset) ships only in LMS-19's own tasks (board T4 and T5b). If LMS-19 is cut, none of it ships.
   - **`POST /api/users`, validation order (shared with LMS-25 AC4; every check comes before `hashPassword` and before any write):**
     1. Required fields: `!b.name || missingEmail(b.email) || b.password == null || b.password === ''` → 400 `Name, email and password are required` (AC3, unchanged).
     2. Email: `normEmail(b.email)` → 400 `Enter a valid email address` (LMS-10).
     3. Password: `if (!passwordOk(b.password)) fail(400, 'Password must be at least 6 characters')` (AC1). Non-strings (`123456`, `true`, `[...]`, `{}`) fail here, not at step 1. The current `!b.password` is falsy only for `""`, `0`, `false` and `null`, so `0`/`false` should also give the password message: use `== null || === ''` for "missing".
-    4. Role (LMS-25), then `manager_id` (LMS-25 proposed AC5).
+    4. Role (LMS-25). (`manager_id` is not validated; that is LMS-38.)
     5. Duplicate email: 409 `Email already exists`. This is a conflict, not a validation error, so it comes after all 400s and before the insert. `insertUser` keeps its race-to-409 guard.
-  - **UI (`#uf`, per `docs/design/LMS-17-18-25-user-forms.md` §2):** the client check (non-empty and fewer than 6 characters; LMS-19 adds "only spaces") shows the UX text **`Use at least 6 characters.`** inline in `#ufPwErr`, with focus and no request. A server 400 `Password must be at least 6 characters` is shown inline as is (UX §2). Other errors are unchanged.
+  - **UI (`#uf`, per `docs/design/LMS-17-18-25-user-forms.md` §2):** the client check `const pwShort = (v) => v.length > 0 && v.length < 6;` (length only; the "only spaces" rule and the register/reset pages belong to LMS-19) shows the UX text **`Use at least 6 characters.`** inline in `#ufPwErr`, with focus and no request. A server 400 `Password must be at least 6 characters` is shown inline as is (UX §2). Other errors are unchanged.
   - **Exact server password strings (not changed this sprint; the UI matches them, it does not rewrite them).** The server strings are fixed by LMS-17 AC1/AC3, LMS-19 AC1 ("that endpoint's existing message") and the baseline tests, so they are not unified with the client text:
     | Route | Missing or empty | Too short, non-string, or only whitespace |
     |---|---|---|
@@ -742,7 +745,7 @@ A possible fill without LMS-4: LMS-18 + LMS-17 + LMS-25 + LMS-22 (4) + LMS-6 (5)
     | `POST /api/auth/reset` | `Password must be at least 6 characters` | `Password must be at least 6 characters` |
     | `POST /api/auth/register` | `Name, email and a password of 6+ characters are required` | same |
 
-    The client text for its own check is always `Use at least 6 characters.` (UX). The client sends a server 400 to the password slot when the message matches `/^Password must/`. The register message names several fields, so it stays in the form-level slot it uses today.
+    On register and reset, the non-string and whitespace-only rows apply only once LMS-19 ships (stretch). Until then those two routes behave exactly as today. The client text for its own check is always `Use at least 6 characters.` (UX). The client sends a server 400 to the password slot when the message matches `/^Password must/`. The register message names several fields, so it stays in the form-level slot it uses today.
   - **Tests:** `test/user-validation.test.js` (new; shared by LMS-17/25/19, each appends its own `describe`). AC1: every listed value → 400 and `SELECT COUNT(*) FROM users WHERE email = ?` → 0. AC2: 201, then login succeeds. AC3: password omitted, `null` and `""` → the required message. e2e AC4 in `test/e2e/account-security.e2e.cjs` (new, QA).
   - **Risk:** none new. `test/users.test.js` (LMS-9/10 baseline) is not edited.
 
@@ -771,13 +774,14 @@ A possible fill without LMS-4: LMS-18 + LMS-17 + LMS-25 + LMS-22 (4) + LMS-6 (5)
   3. Given the register form and the reset page, When the password is whitespace only, Then the client shows the same inline error without calling the API.
 - **Notes / out of scope:** **PO decision (2026-12-01):** reject whitespace-only passwords, but never trim passwords. Source: QA LMS-9 test plan, "ambiguous" note (register and reset behave the same today, so this is a consistency improvement, not a defect). Out of scope: password strength rules or blocklists (unchanged from LMS-7).
 - **Design notes (tech-lead):** estimate 1 confirmed. `server/server.js` (four routes), `public/app.js` (register form, reset page). No schema change.
+  - **Separable stretch (2026-12-22):** every change below ships only in LMS-19's tasks (board T4 server, T5b client). If LMS-19 is cut, register and reset keep today's behaviour, including the non-string coercion, and `#uf` keeps LMS-17's length-only check.
   - **Server:** extend the shared validator from LMS-17 to `const passwordOk = (p) => typeof p === 'string' && p.length >= 6 && /\S/.test(p);`. JS `\s` also covers tabs, newlines, NBSP and other Unicode spaces, the same set as the client's `String#trim()`. The password is never trimmed or changed before `hashPassword` (AC2). Use it in:
     - `POST /api/auth/register`: replace `!password || String(password).length < 6` with `!passwordOk(password)`.
     - `POST /api/auth/reset`: replace `String(password ?? '').length < 6` with `!passwordOk(password)`. The check already sits before the `tx`, so the token stays usable (AC1).
     - `POST /api/users` (already uses it after LMS-17) and `PUT /api/users/:id` (replace its inline check).
     - The messages are the exact server strings in LMS-17's design note, unchanged.
-  - **Deliberate side effect (PO informed):** register and reset no longer coerce a non-string JSON password (`123456` as a number); they return 400. The UI always sends strings, and no baseline test sends a non-string (`grep -n "password: *[0-9]\|password: *true" test/*.js` returns nothing).
-  - **Client (UX `docs/design/LMS-17-18-25-user-forms.md` §2):** one helper `const pwProblem = (v) => v.length < 6 || !v.trim();` (the value is sent untrimmed). It is used by `#uf`, the register form (`authPwErr`) and the reset page (`pwErr`), always with the text `Use at least 6 characters.` and without calling the API (AC3).
+  - **Deliberate side effect (PO informed; ships only with LMS-19):** register and reset no longer coerce a non-string JSON password (`123456` as a number); they return 400. The UI always sends strings, and no baseline test sends a non-string (`grep -n "password: *[0-9]\|password: *true" test/*.js` returns nothing).
+  - **Client (UX `docs/design/LMS-17-18-25-user-forms.md` §2):** replace LMS-17's `pwShort` with one helper `const pwProblem = (v) => v.length < 6 || !v.trim();` (the value is sent untrimmed). It is used by `#uf`, the register form (`authPwErr`) and the reset page (`pwErr`), always with the text `Use at least 6 characters.` and without calling the API (AC3).
   - **Tests:** a `describe('LMS-19')` in `test/user-validation.test.js`. For each of the four routes, send `"      "`, `"\t\t\t\t\t\t"`, `" \t \n  "` and `"\u00a0".repeat(6)` → 400 with that route's message and nothing saved (for reset, `/reset/check` is still 200 afterwards). `" abc def "` is accepted, login with it → 200, and login with `"abc def"` → 401 (AC2). AC3 e2e goes in `test/e2e/account-security.e2e.cjs`.
 
 ### LMS-21: Toasts stay visible and announced while a modal dialog is open
@@ -835,25 +839,19 @@ A possible fill without LMS-4: LMS-18 + LMS-17 + LMS-25 + LMS-22 (4) + LMS-6 (5)
   3. Given `npm test` covers AC1 and AC2, and no existing test breaks.
   4. (Added 2026-12-22.) Given a `POST /api/users` or `PUT /api/users/:id` body with several errors at once, Then the first failing check in this order is the one returned: required fields, email (LMS-10), password (LMS-17, LMS-19), role. All checks run before any write, so a rejected request saves nothing.
 - **Notes / out of scope:** Sprint 3 plan item 3 (stakeholder priority 1, runs after LMS-17). Source: tech-lead Sprint 2 review i5. Check the current response first (the DB `CHECK` probably gives a 500 today, as the lesson `type` did, T19 n3). Out of scope: changing roles of the last admin (a lock-out guard is a separate story if wanted).
-- **Design notes (tech-lead):** estimate **2**. `server/server.js` (`POST /api/users`, `PUT /api/users/:id`), `public/app.js` (`#uf` role select). No schema change: the `users.role` `CHECK` stays as a backstop.
+- **Design notes (tech-lead):** estimate **1** re-confirmed (2026-12-22: the role allow-list only; the `manager_id` check was declined and moved to LMS-38). `server/server.js` (`POST /api/users`, `PUT /api/users/:id`), `public/app.js` (`#uf` role select). No schema change: the `users.role` `CHECK` stays as a backstop.
   - **Current behaviour (checked):** `POST` passes `b.role || 'learner'` and `PUT` passes `b.role ?? u.role` straight to SQL, so an invalid role hits the `CHECK` and returns 500. In `PUT` this happens inside the `tx`, so the change rolls back.
   - **Helper:** `const ROLES = ['learner', 'instructor', 'manager', 'admin']; const roleOk = (r) => typeof r === 'string' && ROLES.includes(r);`. It is case-sensitive (`"Admin"` → 400) and does no coercion.
     - `POST`: if `'role' in b` and `!roleOk(b.role)` → 400 `Role must be learner, instructor, manager or admin`. Omitted means `learner`. `""` and `null` now give 400 (before, `""` silently became learner). The UI select always sends a value.
     - `PUT`: if `'role' in b` and `!roleOk(b.role)` → the same 400. Omitted means unchanged (AC2).
   - **Validation order (AC4), all before `hashPassword` and before the `tx`/insert:**
-    - `POST`: required, then email (`normEmail`), then password (`passwordOk`), then role, then `manager_id`, then 409 duplicate email.
-    - `PUT` (no required fields, no email field today): password, then role, then `manager_id`, then the existing `tx`. Because every check runs before the `tx`, nothing in the body is saved on a 400 (AC1, for `PUT`).
-  - **`manager_id` check (proposed AC5; the PO adds or declines it. If declined, drop this bullet and the estimate goes back to 1):**
-    - Falsy values (`null`, `""`, `0`, omitted on `POST`) still mean "no manager".
-    - Anything else must be a positive safe integer (no string coercion; the UI already sends `Number(...)`), an existing user, and on `PUT` not the user being edited.
-    - Errors: 400 `Manager must be an existing user` and 400 `A user cannot be their own manager`.
-    - Today an unknown id gives a FK 500. No role restriction on the manager (existing data has skip-level chains). Cycles are out of scope.
+    - `POST`: required, then email (`normEmail`), then password (LMS-17's check), then role, then 409 duplicate email.
+    - `PUT` (no required fields, no email field today): password (the existing LMS-9 check), then role, then the existing `tx`. `manager_id` keeps today's handling (falsy → NULL; an unknown id still gives the FK 500, which is LMS-38). Because every check runs before the `tx`, nothing in the body is saved on a 400 (AC1, for `PUT`).
   - **UI (`docs/design/LMS-17-18-25-user-forms.md` §3):** readable option labels (`Learner`/`Manager`/`Instructor`/`Admin`, values unchanged), `#ufRoleErr`, and a server 400 starting `Role must` shown inline on the select with `aria-invalid` and focus. No client check. CSS `select[aria-invalid="true"]:focus-visible { outline-offset: 2px; }`.
   - **Tests:** a `describe('LMS-25')` in `test/user-validation.test.js`.
     - AC1: every listed value on both routes → 400. On `PUT` with `{ name: 'Changed', role: 'root' }`, the name in the DB is unchanged.
     - AC2: valid roles, `PUT` without a role, and 403 for instructor, manager and learner.
     - AC4: a table of combined bodies such as `{ email: 'bad', password: '1', role: 'x' }` → the email message, and `{ password: '1', role: 'x' }` with a valid email → the password message.
-    - AC5: unknown id, self, `"5"`.
     - e2e: rewrite the role in the request body to `root` with `page.route` (UX §7), in `test/e2e/account-security.e2e.cjs`.
 
 ### LMS-6: Question bank and randomised quizzes
@@ -940,7 +938,7 @@ A possible fill without LMS-4: LMS-18 + LMS-17 + LMS-25 + LMS-22 (4) + LMS-6 (5)
     - Managers see every path in `GET /api/paths` (they need them to assign) and only their direct reports in `/assignments`.
     - Learners get **404** for a path they are not assigned (ids don't leak).
     - A course added to a path later is **not** auto-enrolled for existing assignees; re-assigning is idempotent and fills the gaps.
-    - **PO to confirm:** a path assigned without a `due_date` **keeps** existing course due dates (A6). `POST /api/enrollments` overwrites them with NULL; that route is unchanged.
+    - **A6 accepted by the PO (2026-12-22):** a path assigned **without** a `due_date` keeps every existing course due date, and new enrolments get none. **With** a `due_date`, that date is set on every path course enrolment. `POST /api/enrollments` (which overwrites with NULL) is unchanged. `test/paths.test.js` covers both cases.
   - **Fields the UX screens need** (all in ADR §4):
     - `GET /api/paths`: `progress`, `completed`, `course_count`, `team.{assigned, completed}` (manager Team tab), `certificate_code` (5b banner).
     - `GET /api/paths/:id`: `courses[].{progress, completed_at, due_date, enrolled, published}` (status badges, Overdue, Draft).
@@ -987,7 +985,148 @@ A possible fill without LMS-4: LMS-18 + LMS-17 + LMS-25 + LMS-22 (4) + LMS-6 (5)
   - **Risk:** the hook adds one query to every course completion. A bug in it would break completion itself, because it sits in the same `tx`. Mitigation: `issuePathCertificates` only does SELECTs plus an `INSERT OR IGNORE`, and is covered by the existing completion tests running green.
 
 ---
-## Sprint 4 outline (video providers; DESIGN FIRST, BUILD ONLY AFTER THE STAKEHOLDER'S COMPLIANCE APPROVAL)
+## Stakeholder decisions (2026-12-22, video/security) and the restructured Sprint 4
+**Principle (stakeholder): security first, LMS functionality second, third-party integrations third.** The stakeholder **approves the non-Google security groundwork in principle** and **does not approve YouTube integration or any Google API implementation yet.** Three existing weaknesses come before any third-party video provider: (1) auth tokens in `localStorage`, (2) no server-side security headers, (3) video-only courses issuing certificates without an independent assessment. Sprint 3 continues as planned. Design and evidence: `docs/adr/0006-video-provider-architecture.md`, `docs/compliance/video-embedding-risk-register.md` (the tech lead's own numbering of its decisions D1 to D7 differs from the stakeholder's table below; **this table is the authority**), and the data-protection review request draft `docs/compliance/dpo-review-request.md` (tech lead, in progress).
+
+| Id | Area | Stakeholder decision |
+|---|---|---|
+| D1 | Playlist import | Approve **bulk video-link import**. **Defer the YouTube Data API.** |
+| D2 | Legal review | A **formal review by the designated data-protection owner** is required before any external embed goes live. |
+| D3 | Consent | A **consent-controlled embed**; **no Google requests before consent.** |
+| D4 | Certificates | Require a **passed assessment for courses containing third-party videos.** |
+| D5 | Authentication | **Investigate** migration to HttpOnly, Secure and SameSite cookies. |
+| D6 | Security headers | Approve implementation and security testing. |
+| D7 | Go/no-go | **No Google-contacting code until all relevant approval gates are signed off.** |
+
+**Constraints:** every change is proven by automated security tests plus documented acceptance criteria; changes stay independently reviewable; **security remediation is never mixed with video integration** (separate stories, ideally separate branches and PRs). The token-isolation spike (LMS-40) must finish before the final player architecture is chosen.
+
+### Sprint 4 structure: two independent tracks (replaces the single "Blocked" list below)
+The status lines of LMS-26 to LMS-33 in the older outline are **superseded by this section**. Estimates are rough until the tech lead confirms them.
+
+**Track S, security (Approved in principle; no Google, no video code; own branch and PR)**
+| Item | Pts | State |
+|---|---|---|
+| LMS-39 Security headers and CSP | 3 | Approved in principle (D6) |
+| LMS-40 Spike: HttpOnly cookie authentication and token isolation | 2 | Approved in principle (D5, investigation only) |
+| LMS-41 Cookie session migration (with CSRF protection) | 5 | **Conditional**: written and planned only if LMS-40 says go; the stakeholder decides |
+| LMS-32 Certificate requires a passed assessment for third-party-video courses | 3 | Approved in principle (D4) |
+
+**Track P, providers (Approved in principle, no Google contact; own branch and PR; no change to Track S code)**
+| Item | Pts | State |
+|---|---|---|
+| LMS-26 Provider registry and adapter architecture (provider flag default OFF) | 5 | Approved in principle |
+| LMS-28 Bulk video-link import with preview (reworked: no playlist, no API) | 5 | Approved in principle (D1) |
+| LMS-29 Lesson creation and staff editing from the import | 3 | Approved in principle; merged into the same flow as LMS-28 if the tech lead prefers one story |
+| LMS-42 Remove third-party hosts from the seed data | 2 | Approved in principle (follows D3/D7; no Google contact in the demo) |
+
+**ON HOLD (nothing is built; each is blocked by named gates; gates are in the table below)**
+| Item | Blocking gates |
+|---|---|
+| LMS-27 YouTube player and consent-controlled embed (privacy-enhanced domain, click-to-load facade, "open on YouTube" link) | G1, G2, G3, G4, G6, G7, G8, G9, G10 |
+| LMS-30 Learner progress, resume and dashboard for provider lessons (needs the player) | the same as LMS-27 |
+| LMS-31 Provider failure states (removed, region, embedding disabled, ads) (needs the player) | the same as LMS-27 |
+| LMS-43 YouTube Data API key and playlist import | D1 reversal by the stakeholder, G5, G1, G4 (not planned) |
+| LMS-44 Production release of third-party video | G1 to G9 signed off, then G10 |
+| LMS-33 Compliance gate process | runs now as the gate table below; no code |
+Total approved-in-principle work is about 28 points (Track S 8 + 5 conditional, Track P 15): more than one sprint. The tech lead and the PO split it at Sprint 4 planning; the order is **Track S first** (LMS-39, LMS-32, LMS-40), then Track P (LMS-26, LMS-42, LMS-28/29), then LMS-41 if approved.
+
+**Gate status (from the risk register; the owner column is for the stakeholder to fill in)**
+| Gate | Requirement (short) | Status | Owner |
+|---|---|---|---|
+| G1 | A human has read the five official sources and confirmed the "unverified" facts | NOT SIGNED OFF | |
+| G2 | Legal/data-protection owner reviewed R01 to R05 and R25; consent mechanism and notice approved; DPIA and transfers decided | NOT SIGNED OFF | |
+| G3 | Legal confirmed incentivised-viewing rule is not triggered; assessment requirement approved | NOT SIGNED OFF | |
+| G4 | YouTube API Services Terms and Developer Policies read; embedding obligations in the UX spec | NOT SIGNED OFF | |
+| G5 | Playlist-import decision recorded (D1: link import; Data API deferred) | NOT SIGNED OFF (decision made 2026-12-22, to be recorded in the register) | |
+| G6 | Isolation approach chosen and spike proves it with the real player (LMS-40) | NOT SIGNED OFF | |
+| G7 | CSP and header set agreed and run in report-only with no violations (LMS-39) | NOT SIGNED OFF | |
+| G8 | Provider flag default OFF in code and docs; offline tests prove zero Google contact before consent | NOT SIGNED OFF | |
+| G9 | Production privacy policy page and learner-facing consent switch exist | NOT SIGNED OFF | |
+| G10 | Production enablement has a recorded sign-off of G1 to G9 and a separate release note | NOT SIGNED OFF | |
+
+**Open items for the stakeholder (the PO has not answered these)**
+1. **Designate the data-protection owner** (the person who performs the D2 review and signs G2/G3) and **the gate sign-off owner** for G1 to G10 (register decision on who signs, and when).
+2. **Send the data-protection review request** (draft: `docs/compliance/dpo-review-request.md`, being written by the tech lead; the stakeholder's own summary text is the basis).
+3. Confirm the Sprint 4 split order above, and, after LMS-40 reports, decide whether LMS-41 (cookie migration) is built.
+4. Record in the risk register the old open question on ADR-0004 questions 1, 2 and 4, which the data-protection review covers.
+
+### LMS-39: Security headers and a Content-Security-Policy on every response (Track S)
+- **Type:** Story · **Priority:** Must · **Estimate:** 3 (rough) · **Status:** Ready after the tech lead's header list (ADR-0006 and the register R20). Approved in principle (D6). No video code.
+- **As an** admin / L&D **I want** the standard browser protections on every response **so that** a script injection or a framing attack has less room, and a later embed can be allowed on purpose instead of by default.
+- **Acceptance criteria**
+  1. Given any response class (an HTML page, a JSON API success, a JSON error 4xx/5xx, `/uploads/` files, a 404, `GET /api/health`), When it is returned, Then it carries `X-Content-Type-Options: nosniff`, a `Referrer-Policy`, a framing control (`frame-ancestors 'none'` in the CSP, plus `X-Frame-Options: DENY`), and a `Content-Security-Policy`; the existing `Cache-Control: no-store` stays. An automated test requests one of each class and asserts the headers.
+  2. Given the CSP, Then `script-src` is `'self'` only (no `'unsafe-inline'`, no `'unsafe-eval'`, no `*`), `object-src 'none'`, `base-uri 'self'`, and no directive names a third-party origin (no `youtube`, `google`, `vimeo` host). A test parses the header and fails on any `http(s)://` origin that is not `'self'`. Inline `<script>` and inline `on*=` handlers must therefore not exist in `public/`; a test fails if any appears.
+  3. Given the app is used in the e2e suite, Then no CSP violation is reported on any page (a `securitypolicyviolation` listener asserts zero events in the existing journeys). The first release is gated by **report-only mode first (G7)** if the tech lead sets that; the final criteria apply once enforced.
+  4. Given `Strict-Transport-Security`, Then it is sent only when the request arrived over HTTPS (`x-forwarded-proto: https` or `PUBLIC_URL` is https), never on plain HTTP; a test covers both.
+  5. Given uploaded video files, Then they still play (Sprint 1 anti-skip journey green) and `media-src` allows `'self'` only.
+  6. Given the existing 190+ tests and the e2e suites, Then they stay green with no weakened assertion.
+- **Notes / out of scope:** Allowing a YouTube origin (`frame-src`) is **not** part of this item; it belongs to the on-hold LMS-27. Out of scope: moving the token to a cookie (LMS-40/41).
+
+### LMS-40: Spike: HttpOnly cookie authentication and token isolation (Track S)
+- **Type:** Spike · **Priority:** Must · **Estimate:** 2 (timebox) · **Status:** Ready. Approved in principle (D5, investigation only). Must report **before** the player architecture is finalised (G6).
+- **As the** stakeholder **I want** to know whether the session token can move to an HttpOnly, Secure, SameSite cookie, and whether a third-party player can be isolated from the token **so that** I can decide LMS-41 and the player design on evidence.
+- **Acceptance criteria**
+  1. Given the timebox, Then the tech lead commits an ADR (`docs/adr/0008-...`, status Proposed) that states, with evidence: how the token is stored and sent today (`localStorage`, `Authorization` header), the cookie design (flags `HttpOnly`, `Secure`, `SameSite=Lax` or `Strict`, path, lifetime, logout), the CSRF design (a synchroniser or double-submit token, or an Origin check, for every state-changing route), how e2e and `curl` tests would work, and the effect on the Docker and reverse-proxy setup.
+  2. Given the ADR, Then it answers whether a third-party iframe can read the token under the current and the cookie design (an experiment in the tech lead's scratchpad, with the commands and output quoted), and recommends **Go**, **Go with changes**, or **No-go** with the estimate for LMS-41.
+  3. Given the spike, Then no production code changes (`server/`, `public/`, `package.json`).
+- **Notes / out of scope:** The stakeholder decides LMS-41 from the ADR.
+
+### LMS-41: Move the session token to an HttpOnly cookie, with CSRF protection (Track S; conditional on LMS-40)
+- **Type:** Story · **Priority:** Must if approved · **Estimate:** 5 (rough) · **Status:** **Not Ready.** Written in full only after LMS-40 recommends Go and the stakeholder agrees. Criteria below are the minimum evidence required.
+- **As a** learner **I want** my session kept out of reach of page scripts **so that** an injected script cannot steal my sign-in.
+- **Acceptance criteria (minimum, refined after LMS-40)**
+  1. Given a successful login, When the response is returned, Then it sets the session cookie with `HttpOnly`, `Secure` (when HTTPS), `SameSite` set, `Path=/`; and the token is **not** in the JSON body or in `localStorage`. An e2e test reads `document.cookie` and `localStorage` from the page and finds no token.
+  2. Given a state-changing request (POST, PUT, DELETE) with the cookie but without the CSRF proof (or from a foreign `Origin`), Then it returns 403 and changes nothing, for every state-changing route (a test iterates the route table). A request with the proof works.
+  3. Given logout, a password change (LMS-9) or a reset, Then the session is revoked server-side and the cookie is cleared; the lockout, reset and session tests from Sprint 1 and 2 stay green.
+  4. Given existing clients using the `Authorization` header, Then the behaviour during the migration (accepted or refused) is the one set in LMS-40's ADR, and tested.
+
+### LMS-32: Certificates require a passed assessment for courses with third-party video (Track S; reworked)
+- **Type:** Story · **Priority:** Must · **Estimate:** 3 (rough) · **Status:** Ready after UX note and tech-lead design. **Stakeholder decision made (D4, 2026-12-22):** a passed assessment is required for courses containing third-party videos. **Supersedes the "policy not decided" text of LMS-32 below.** Existing courses and certificates are unchanged.
+- **As an** admin / L&D **I want** a course with third-party video to need a passed assessment before it certifies **so that** a certificate never rests on viewing alone.
+- **Acceptance criteria**
+  1. Given a course that has at least one lesson whose provider is not `upload` (a third-party video), and the learner has completed every lesson but has no passed quiz attempt in that course, When progress is recomputed, Then no certificate is issued and no `completed_at` certificate row exists; the learner sees what is still required. Test: create the course through the API with a lesson of a non-upload provider (stub provider in test only).
+  2. Given the same learner then passes a quiz of the course, Then exactly one certificate is issued, once; re-completing does not create a second.
+  3. Given a course with only uploaded or text lessons (every existing course), Then behaviour is **unchanged**: a certificate is issued at 100% as today, and every existing certificate stays valid. The existing certificate tests pass without edit.
+  4. Given a course with a third-party video lesson and **no quiz**, Then the editor shows a warning on save and the publish action is refused with 400 `Add an assessment: courses with third-party video need a passed quiz for a certificate`, with a labelled inline error (LMS-10 pattern); nothing is saved on refusal.
+  5. Given a path (LMS-5b), Then its certificate follows the course rule with no separate change.
+  6. Given `npm test` and an e2e journey, Then AC1 to AC5 are covered, with a stubbed non-upload provider and no network.
+- **Notes / out of scope:** No Google code; the rule is derived from the lesson provider so it works before any provider exists (tested with the stub). The `courses` setting proposed earlier is replaced by this derived rule unless the tech lead needs a stored flag. Out of scope: revoking old certificates.
+
+### LMS-26 (update 2026-12-22): Provider registry and adapter architecture (Track P)
+- Approved in principle. Precise criteria, replacing the high-level ones above:
+  1. Given a provider registry, When the server saves a lesson with `video_provider`, Then it uses that provider's URL parser; an unknown provider returns 400 `Unsupported video provider` and saves nothing. Existing lessons default to `upload`.
+  2. Given the provider flag (`VIDEO_PROVIDERS_ENABLED`), Then it is **OFF by default** in code, docs and the Docker config; with it off, a third-party provider lesson cannot be created (400) and none is rendered. A test covers on and off (G8).
+  3. Given the existing upload videos, Then `test/video-integrity.test.js` and the anti-skip e2e journey are green without edit.
+  4. Given a test-only stub provider, Then adding it needs only a parser, an adapter and a registry entry, with no change to progress, enrolment or certificate code (the tech lead checks in review).
+  5. Given the client adapter interface, Then it never receives the session token, and a test asserts the adapter module does not read `localStorage` or cookies.
+  6. Given the whole item, Then it contains no Google or YouTube network code and no Google host in the source (a test greps `server/` and `public/` for `youtube`, `google` and `googleapis` hosts, allowing only this test file and docs).
+
+### LMS-28 (update 2026-12-22): Bulk video-link import with preview (Track P; replaces playlist import)
+- Approved in principle (D1). **No playlist URL, no Data API, no oEmbed, no thumbnails, no title fetching.**
+- **As an** instructor **I want** to paste several video links at once, check them in a preview and save them as lessons **so that** I can build a course without adding each lesson by hand.
+- **Acceptance criteria**
+  1. Given staff paste up to 200 lines (one video link per line, with an optional title and a **staff-entered duration** in seconds or mm:ss on the same line, format fixed by the UX note), When they press Preview, Then the server (or the client) parses every line and returns, per line, the provider, the canonical id and whether it is valid; invalid lines show a specific per-line message; **nothing is saved** and **nothing is fetched from any other host**. Staff only; a learner or manager gets 403.
+  2. Given the preview, Then each row has an editable title, description and duration; a row without a duration shows "No length set" (LMS-22) and Save is refused for it with the LMS-16 message `Video lessons need a duration (duration_sec > 0)`. The staff-entered duration is the one stored and used for completion.
+  3. Given a confirmed preview, When staff save, Then the lessons are created in the pasted order in **one transaction**; if any row is invalid, nothing is saved (400, row number in the message). A duplicate link is flagged in the preview and allowed only when staff keep it.
+  4. Given more than 200 lines, an empty paste, or a link for a provider that is not registered or whose flag is off (LMS-26), Then 400 with a specific message, nothing saved.
+  5. **No Google egress (automated):** Given the import and preview routes and their UI, When the test suite runs the flows with a network guard (the server process and the browser both blocked from every host except localhost; e2e `page.route` aborts all external hosts and fails the test if any request is attempted), Then no outbound request is made and the test passes. A server-side test also asserts that the import code imports no HTTP client (`fetch`, `node:http(s)` request) by grepping the module.
+  6. Given titles, descriptions and links, Then output goes through `esc()` and a stored link is canonicalised by the parser (never the raw string); an XSS payload in a title is shown as text.
+  7. Given the page at 375px in light and dark mode with labelled fields and inline per-row errors (`aria-invalid`, `aria-describedby`).
+- **Notes / out of scope:** The YouTube parser for canonical ids may ship with LMS-26 as pure string parsing (no network). Playing the lessons is **on hold** (LMS-27): until it is approved, a lesson of a third-party provider is created but not playable and the feature stays behind the OFF flag. Out of scope: playlist URLs, titles read from YouTube, thumbnails.
+
+### LMS-42: Remove third-party hosts from the seed data
+- **Type:** Tech debt · **Priority:** Must (for Track P) · **Estimate:** 2 (rough) · **Status:** Ready. Approved in principle (follows D3 and D7).
+- **As an** admin **I want** the demo data to load no video from an external host **so that** a demo deployment's browsers contact no Google server, in line with the no-Google-before-consent rule.
+- **Context:** the demo seed lessons in `server/db.js` (line ~236, `const V = 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/'`) point at a Google-hosted bucket, and the e2e suite intercepts that host.
+- **Acceptance criteria**
+  1. Given a fresh database seeded by `server/db.js`, Then no seeded lesson `video_url` (or any seeded field) contains `googleapis.com`, `youtube`, `google` or any other external `http(s)://` host; seeded videos are `/uploads/...` or another same-origin path. A test reads the seeded rows and fails on any external host.
+  2. Given the self-hosted clips (small files committed to the repo, a few hundred KB at most each, with a licence note in `docs/` for any non-generated clip, or clips generated with `ffmpeg` from test patterns), Then each clip's real length is **at least** its seeded `duration_sec` (the completion rule needs 90% of that credited as watch time) and the seed is unchanged otherwise. A test compares the media length (from the file, using `ffprobe` available to the test or a stored constant checked in review) with `duration_sec` for every seeded video lesson.
+  3. Given an existing database that already holds the old seed URLs, Then the migration is **not** forced: only fresh databases change, and the README says how to update an old demo. (Existing rows are never rewritten silently.)
+  4. Given the e2e suite, Then the interception of the Google host is removed or replaced by a rule that **fails** the test if any external request is attempted; the Sprint 1 anti-skip journey and `video-integrity.e2e.cjs` stay green playing the self-hosted clips, with `LMS_DB` temp DB as before.
+  5. Given the Docker image and the repository, Then the committed clips are included by `.dockerignore`/`Dockerfile` rules where `uploads/` or the seed path requires it, and the CI `docker` job still passes.
+- **Notes / out of scope:** Needs a decision on where the clips live (the tech lead: the seed path and the Docker copy). Out of scope: changing durations of seeded lessons beyond matching the clips.
+
+## Sprint 4 outline (older text, 2026-12-22 morning; **the section above replaces its status and priorities**; DESIGN FIRST, BUILD ONLY AFTER THE STAKEHOLDER'S COMPLIANCE APPROVAL)
 **Proposed Sprint 4 goal (not approved, not planned):** Let staff turn a public YouTube playlist into a course of individual lessons that learners watch through a privacy-friendly embedded player, with the LMS still the only authority on progress, completion and certificates.
 
 **Gate.** Every item LMS-26 to LMS-33 is **Blocked until compliance approval**. Before any of them is built, the tech lead's documents must exist and the stakeholder must review them: `docs/adr/0006-video-provider-architecture.md` (the design, written in parallel with this plan) and `docs/compliance/video-embedding-risk-register.md` (the outstanding GDPR, cookie, tracking, terms-of-service and security risks). The criteria below are **high-level**: the PO rewrites them as precise Given/When/Then after ADR-0006 and the stakeholder's answers to the open questions above. Estimates are rough PO guesses; the tech lead re-estimates after ADR-0006.

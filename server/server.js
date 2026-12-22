@@ -216,6 +216,12 @@ const emailHint = (email) => {
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const INVALID_EMAIL = 'Enter a valid email address';
 /** Absent, falsy or blank after trimming: keeps the route's existing "required" message. */
+// LMS-17: length-only password rule, used by POST /api/users (register, reset and PUT keep their own checks).
+const passwordOk = (p) => typeof p === 'string' && p.length >= 6;
+// LMS-25: role allow-list, case-sensitive, no coercion (the users.role CHECK stays as a backstop).
+const ROLES = ['learner', 'instructor', 'manager', 'admin'];
+const roleOk = (r) => typeof r === 'string' && ROLES.includes(r);
+const ROLE_MSG = 'Role must be learner, instructor, manager or admin';
 const missingEmail = (v) => !v || (typeof v === 'string' && !v.trim());
 /** Trimmed, ASCII-lower-cased address (same folding as NOCASE), or fail(400). Call after the "required" check. */
 function normEmail(v) {
@@ -570,11 +576,14 @@ route('GET', '/api/users', roles('admin', 'instructor', 'manager'), (req, res) =
 });
 route('POST', '/api/users', roles('admin'), async (req, res) => {
   const b = await readJson(req);
-  if (!b.name || missingEmail(b.email) || !b.password) fail(400, 'Name, email and password are required');
+  // Every check runs before hashing and any write, in this order: required, email, password, role, then 409 duplicate.
+  if (!b.name || missingEmail(b.email) || b.password == null || b.password === '') fail(400, 'Name, email and password are required');
   const email = normEmail(b.email);
+  if (!passwordOk(b.password)) fail(400, 'Password must be at least 6 characters');
+  if ('role' in b && !roleOk(b.role)) fail(400, ROLE_MSG);
   if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(email)) fail(409, 'Email already exists');
   const id = insertUser('Email already exists', () => db.prepare(`INSERT INTO users (name, email, password_hash, role, manager_id, department, job_title) VALUES (?,?,?,?,?,?,?)`)
-    .run(b.name, email, hashPassword(b.password), b.role || 'learner', b.manager_id || null, b.department || '', b.job_title || '').lastInsertRowid);
+    .run(b.name, email, hashPassword(b.password), b.role ?? 'learner', b.manager_id || null, b.department || '', b.job_title || '').lastInsertRowid);
   send(res, 201, publicUser(db.prepare('SELECT * FROM users WHERE id = ?').get(id)));
 });
 route('PUT', '/api/users/:id', roles('admin'), async (req, res, p) => {
@@ -583,6 +592,7 @@ route('PUT', '/api/users/:id', roles('admin'), async (req, res, p) => {
   // LMS-9: absent, null or "" = no password change. Validate before any write; hash outside the transaction.
   const setPw = !(b.password == null || b.password === '');
   if (setPw && (typeof b.password !== 'string' || b.password.length < 6)) fail(400, 'Password must be at least 6 characters');
+  if ('role' in b && !roleOk(b.role)) fail(400, ROLE_MSG); // LMS-25: omitted = unchanged; checked before the tx
   const hash = setPw ? hashPassword(b.password) : null;
   tx(() => {
     db.prepare(`UPDATE users SET name=?, role=?, manager_id=?, department=?, job_title=?, active=? WHERE id=?`)
@@ -592,6 +602,8 @@ route('PUT', '/api/users/:id', roles('admin'), async (req, res, p) => {
       // New password: clear the lock and sign out every session of this user except the caller's own.
       db.prepare('UPDATE users SET password_hash = ?, failed_logins = 0, locked_until = NULL WHERE id = ?').run(hash, u.id);
       db.prepare('DELETE FROM sessions WHERE user_id = ? AND token <> ?').run(u.id, req.token);
+      // LMS-18: an outstanding reset link must not undo the new password (used rows stay for the audit trail).
+      db.prepare('DELETE FROM password_resets WHERE user_id = ? AND used_at IS NULL').run(u.id);
     }
   });
   send(res, 200, { ok: true });

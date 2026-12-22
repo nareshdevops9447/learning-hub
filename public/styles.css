@@ -133,7 +133,7 @@ dialog.dialog::backdrop { background: rgb(0 0 0 / .45); }
 .link-box { font: .85rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; resize: none; min-height: 0; }
 .field-error { color: var(--bad); font-size: .85rem; margin-top: .25rem; }
 .field-error:empty { display: none; }
-input[aria-invalid="true"] { border-color: var(--bad); }
+input[aria-invalid="true"], select[aria-invalid="true"] { border-color: var(--bad); }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 h1[tabindex="-1"]:focus { outline: none; }
 .actions .btn { white-space: nowrap; }
@@ -179,7 +179,7 @@ input[aria-invalid="true"] { border-color: var(--bad); }
 .field-hint:empty { display: none; }
 /* Sprint 2 UX review (docs/design/sprint-2-ux-review.md, m1): on an invalid field the focus ring sat on top of the --bad border and hid it,
    at exactly the moment focus is moved there. Offset the ring so the ring and the red border both show. */
-input[aria-invalid="true"]:focus-visible { outline-offset: 2px; }
+input[aria-invalid="true"]:focus-visible, select[aria-invalid="true"]:focus-visible { outline-offset: 2px; }
 
 /* LMS-16: Duration field and the learner "no duration" notice */
 #lfDuration { font-variant-numeric: tabular-nums; }
@@ -190,3 +190,6 @@ input[aria-invalid="true"]:focus-visible { outline-offset: 2px; }
    n2: while the Duration field shows an error, hide the neutral hint that repeated it (the error already says how to fix it). */
 #lf input[type="file"] { max-width: 100%; min-width: 0; }
 #lfDuration[aria-invalid="true"] ~ #lfDurHint { display: none; }
+
+/* LMS-18: admin password-change warning under #ufPw */
+#ufPwWarn { margin: .4rem 0 0; }
