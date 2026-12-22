@@ -55,3 +55,69 @@ Bound parameters: every `db.prepare` in `paths.js`, `quiz-draw.js` (no db) and t
 
 ## Cleanup
 Servers started for probes were stopped by name (`pkill -f snap/server/server.js`, my own processes only). No edits to server/, public/, test/; nothing committed.
+
+---
+
+# Delta review (T28b): 6c38fc3..02c43a4
+
+Reviewed: `git diff 6c38fc3..02c43a4 -- server public test` on `git archive 02c43a4` (scratchpad copy; probes, mutations and test runs there). Scope: Q1 quiz settings, startup data rewrite, Q3 URL validation, Q2 frontend escaping, BUG-7, new tests.
+
+## Verdict
+Blocker 0, Major 0, **Minor 2, Info 5**. No open Blocker or Major. **Definition of Done #3 is met for the delta.** The Sprint 3 m2 finding is fixed on the server and in the UI sinks and can be closed.
+
+## Test evidence
+- `npm test` x3: `# tests 312 # pass 312 # fail 0 # cancelled 0 # skipped 0` on all three runs.
+- `npm run e2e` x1: `# tests 131 # pass 131 # fail 0 # cancelled 0 # skipped 0`.
+- Baseline unit tests unedited: `git diff --diff-filter=M --name-only 1a2d951..02c43a4 -- test` lists only the three e2e files already reviewed (helpers, journeys, video-integrity). The delta adds files only.
+
+## Q1 quiz settings (`quizSettings`, server.js:504; used by POST and PUT quizzes)
+Verified by probe (urlprobe.mjs against a fresh DB):
+- Exact messages: `Pass mark must be a whole number from 0 to 100`, `Max attempts must be a whole number from 0 to 1000`, `Time limit must be a whole number of minutes from 0 to 1440`, `Shuffle must be true or false`, `Title is required (200 characters at most)`, `Description must be at most 2000 characters`.
+- No coercion: `pass_mark` `"70"`, `70.5`, `null`, `101` all 400; `70` and `max_attempts 1000` give 200; `shuffle "yes"` 400, `shuffle 1` 200; `title ""`/`null` and `description null` 400. POST with `pass_mark:null`, `max_attempts:-1`, `title:5`, `shuffle:2` all 400.
+- All-or-nothing: PUT `{pass_mark:55, max_attempts:'x'}` gives 400 and the row is unchanged (`true` from the before/after comparison). Validation runs before the UPDATE (server.js:546-548).
+
+## Startup data rewrite (db.js:165-168): acceptable, with one request
+Test: Sprint-2 DB built with `git show 1a2d951:server/db.js`, 13 odd quiz rows, new db.js loaded twice.
+- Idempotent: run 1 made 11 changes, run 2 `changes total 0`.
+- No-op on valid rows: `ok`, `textnum` ('70','5','30' are already stored as integers by column affinity, so text-number rows survive intact), `real70` (70.0 is stored as integer 70), `edgehi` (100/1000/1440) and `edgelo` (0/0/0) were unchanged.
+- It does rewrite: `70.5`, `'abc'`, `'0x10'`, negatives, `pass_mark 150`, `max_attempts 5000` and `1500`, `time_limit_min 1e9`. All of these are now invalid under the new API rules, so the rewrite makes stored data match what the API accepts.
+- **n2 (Minor).** The rewrite is silent and can loosen a setting: `time_limit_min 1000000000` becomes 0 (no limit), and a legitimate `max_attempts 1500` becomes 3 (stricter). Fix (backend-developer, small): log the number of rows changed per column with `console.warn`, as LMS-10 does for emails (db.js:166-168). No schema or logic change needed.
+
+## Q3 URL validation (`cleanUrl`, server.js:323)
+Bypass probe on POST lesson `video_url` (all 400 unless noted): `javascript:`, `JaVaScRiPt:`, `java\tscript:`, `java%09script:`, `//evil.com/x`, `/\evil.com`, `\\evil`, `http:///x`, `http://u:p@h.com/x`, `http://h.com@evil.com/`, `/a b`, `data:`, `blob:`, `http://`, `http://ex ample.com`, 2100-character value, leading space, trailing U+2028, `file:///`, `/uploads/x"onerror="`, `http://a.com/?q='`, numbers, arrays, objects. Accepted: `https://ok.example/..`, `HTTPS://...`, `/uploads/..`, `/demo/..`, a 2048-character path, `null` and `''` (stored as null), IDN and punycode hosts, `http://[::1]/x`, `/%0d%0a` (stays percent-encoded; it is only ever used client-side, so no header injection).
+- Thumbnail: `x');background:url(//e` on PUT and `javascript:1` on POST both 400.
+- PUT semantics: title-only PUT keeps a legacy stored `javascript:alert(1)` (by design, documented in the code); `video_url:null` clears it. The UI sinks defend against such legacy rows (below).
+
+## Q2 frontend helpers (public/app.js:6-14)
+- `safeUrl` (app.js:8): parses with the browser `URL` parser against `location.href`, so tab/newline stripping, mixed case and leading whitespace (trimmed) all resolve to `javascript:` and are rejected; `data:`, `blob:` and others are rejected; only `http:`/`https:` pass. It returns the trimmed original string, which the browser parses the same way. Protocol-relative `//host` and `/\host` resolve to http(s) and pass (same as any external host; see i1).
+- `cssUrl` (app.js:14): runs on a `safeUrl` result and percent-encodes `'`, `"`, `(`, `)`, `\` and all whitespace (including newlines); the thumb then also goes through `esc()`. Nothing left can end the `url('...')` string.
+- `num` (app.js:6): non-finite values render as 0.
+- Re-ran my grep for `${...}` in innerHTML templates not wrapped in `esc()/num()/safeUrl()/cssUrl()`: the remaining raw ones are server-computed integers and ids, hard-coded labels, `encodeURIComponent` hrefs, `say()` (textContent) and `toast()` (textContent). Notification title and sub are escaped at construction. `md()` escapes before building links. No raw staff-controlled string remains.
+- BUG-7: `prefill` returns early without probing when `safeUrl(url)` is empty (app.js ~1487), and `probeDuration` rejects unsafe URLs (app.js ~1584). Verified in `xss-sinks.e2e.cjs`.
+
+## Tests: do they fail without the fix (mutation in the scratchpad copy)?
+| Mutation | Command | Result |
+|---|---|---|
+| baseline | `node --test test/url-validation.test.js test/quiz-settings.test.js` | `# pass 17 # fail 0` |
+| `cleanUrl` returns its input | url-validation | `# pass 4 # fail 6` |
+| `cleanUrl` character class removed | url-validation | `# pass 5 # fail 5` |
+| PUT `quizSettings` disabled | quiz-settings | `# pass 3 # fail 4` |
+| POST `quizSettings` disabled | quiz-settings | `# pass 6 # fail 1` |
+| startup UPDATEs removed | quiz-settings | `# pass 6 # fail 1` |
+| baseline xss-sinks e2e | `node --test --test-concurrency=1 test/e2e/xss-sinks.e2e.cjs` | `# pass 6 # fail 0` |
+| `safeUrl` returns `s` | xss-sinks | `# pass 1 # fail 5` |
+| `cssUrl` encoding removed | xss-sinks | `# pass 3 # fail 3` |
+| `num` is identity | xss-sinks | `# pass 2 # fail 4` |
+All mutations are caught; the tests are meaningful.
+
+## Findings
+**Minor**
+- **n1. `position` is still unvalidated on PUT /api/quizzes/:id.** `QUIZ_FIELDS` includes `position` but `quizSettings` does not check it (server.js:504-533, merged at server.js:548). Probe: `position:"a"` returns 200 and stores text; `position:{}` returns 500 (bind error). Fix (backend-developer): `isIntIn(b.position, 0, 100000)` with a message such as `Position must be a whole number`.
+- **n2.** Silent startup rewrite (see above), db.js:166-168. Fix: log changed-row counts.
+
+**Info**
+- i1. `cleanUrl` and `safeUrl` accept any external http(s) host by design ("External hosts are not blocked here"). The no-external-embeds gate (D2/D3, consent) is a separate Sprint 4 concern.
+- i2. IDN/unicode hosts and IPv6 literals are accepted; harmless for `href`/`src`.
+- i3. Legacy stored unsafe URLs are left in the database (PUT keeps them if the field is absent); the UI neutralises them. A one-off cleanup is optional.
+- i4. The certificate page now makes one extra `GET /api/me` when a token is stored but `state.user` is not loaded, to decide whether to show the back link. Public page stays public on 401.
+- i5. The delta's CSS adds one `#root > #view:has(> .certificate)` rule (fine, modern browsers only).

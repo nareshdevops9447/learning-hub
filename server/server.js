@@ -541,6 +541,7 @@ route('PUT', '/api/quizzes/:id', roles(...STAFF), async (req, res, p) => {
   const b = await readJson(req);
   const q = db.prepare('SELECT * FROM quizzes WHERE id = ?').get(p.id) || fail(404, 'Quiz not found');
   const settings = quizSettings(b); // every field is validated before any write
+  if ('position' in b && !isIntIn(b.position, 0, 100000)) fail(400, 'Position must be a whole number from 0 to 100000');
   if ('draw_count' in b) { // LMS-6: validated against the pool as it is now; 400 before the UPDATE, so nothing is saved
     const err = drawCountError(b.draw_count, db.prepare('SELECT COUNT(*) AS n FROM questions WHERE quiz_id = ?').get(q.id).n);
     if (err) fail(400, err);

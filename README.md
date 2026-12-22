@@ -5,8 +5,8 @@ Zero runtime dependencies: Node.js ≥ 22.13 (built-in `node:http` + `node:sqlit
 
 ```bash
 npm start          # http://localhost:3000  (creates data.db with demo data on first run)
-npm test           # API tests, 191 tests (node:test, no install needed)
-npm run e2e        # Playwright browser journeys, 62 tests (see "Testing"; needs Playwright + Chromium)
+npm test           # API tests, 314 tests (node:test, no install needed)
+npm run e2e        # Playwright browser journeys, 131 tests (see "Testing"; needs Playwright + Chromium)
 npm run reset      # wipe the database and reseed
 ```
 
@@ -377,10 +377,10 @@ List and detail items: `id, title, description, course_count` (published courses
 
 ### Quiz settings and URL validation (Sprint 3 review)
 Staff only. Checked before any write, so a **400** saves nothing. Fields absent from a `PUT` are left alone.
-- `POST /api/modules/:id/quizzes`, `PUT /api/quizzes/:id`: **400** `Title is required (200 characters at most)`, `Description must be at most 2000 characters`, `Pass mark must be a whole number from 0 to 100`, `Max attempts must be a whole number from 0 to 1000` (0 = unlimited), `Time limit must be a whole number of minutes from 0 to 1440` (0 = none), `Shuffle must be true or false`. Numbers are not coerced: `"70"`, `70.5` and `null` are refused.
+- `POST /api/modules/:id/quizzes`, `PUT /api/quizzes/:id`: **400** `Title is required (200 characters at most)`, `Description must be at most 2000 characters`, `Pass mark must be a whole number from 0 to 100`, `Max attempts must be a whole number from 0 to 1000` (0 = unlimited), `Time limit must be a whole number of minutes from 0 to 1440` (0 = none), `Shuffle must be true or false`, and on `PUT` only `Position must be a whole number from 0 to 100000` (`POST` ignores `position`). Numbers are not coerced: `"70"`, `70.5` and `null` are refused.
 - Lesson create and update: **400** `Video URL must be an http(s) address or a path starting with /` and `Attachment URL must be an http(s) address or a path starting with /`. Course create and update: **400** `Thumbnail URL must be an http(s) address or a path starting with /`. An empty value or `null` clears the field.
 - A URL is accepted when it is an absolute `http(s)` address without credentials, or a same-origin path with a single leading `/`. `javascript:`, `data:`, `vbscript:`, `blob:` and `file:` URLs, whitespace, backslashes, quotes, angle brackets, backticks and anything over 2048 characters are refused. **External hosts are still allowed** (a product decision, LMS-47, is pending).
-- **Startup cleanup:** every start resets invalid stored quiz settings (`pass_mark`, `max_attempts`, `time_limit_min` that are not integers or are out of range) to 70, 3 and 0. Valid rows are not touched; legacy bad URLs are left in place and are not rendered by the UI. See [runbook section 11c](docs/ops/runbook.md#11c-what-the-130-startup-does-to-existing-data).
+- **Startup cleanup:** every start resets invalid stored quiz settings (`pass_mark`, `max_attempts`, `time_limit_min` that are not integers or are out of range) to 70, 3 and 0, and logs one warning per changed column (count only). Valid rows are not touched; legacy bad URLs are left in place and are not rendered by the UI. See [runbook section 11c](docs/ops/runbook.md#11c-what-the-130-startup-does-to-existing-data).
 
 ## Behaviour changes in 1.2.0 (accepted by the stakeholder 2026-12-22)
 
@@ -406,10 +406,10 @@ server/paths.js          learning paths and path certificates (ADR-0007), mounte
 server/quiz-draw.js      pure helpers for random question draws (LMS-6)
 public/                  demo/ (four self-hosted clips), index.html, app.js (hash-routed SPA incl. reset page and notifications bell),
                          styles.css (light/dark, responsive)
-test/*.test.js           npm test (191): api (locking, anti-skip, grading, certificates, permissions), appraisals,
+test/*.test.js           npm test (314): api (locking, anti-skip, grading, certificates, permissions), appraisals,
                          auth (lockout, reset links), health, notifications, users (LMS-9/10), enrollments
                          (LMS-11, BUG-3), sql-scope (LMS-8), video-integrity (LMS-16/20), ci-config (workflow guards)
-test/e2e/                npm run e2e (62): helpers.cjs (shared Playwright harness), *.e2e.cjs specs
+test/e2e/                npm run e2e (131): helpers.cjs (shared Playwright harness), *.e2e.cjs specs
                          (journeys, auth, notifications, validation, video-integrity), fixtures/sample.mp4
 scripts/                 backup.sh, restore.sh (also shipped in the Docker image)
 Dockerfile, docker-compose.yml, .dockerignore

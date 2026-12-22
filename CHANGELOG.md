@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.3.0] - 2026-12-22 (Sprint 3)
 
-Sprint 3 (features and account security) on branch `sprint-3`. Test counts at the snapshot: `npm test` 295 and `npm run e2e` 117 passing.
+Sprint 3 (features and account security) on branch `sprint-3`. Test counts at the snapshot: `npm test` 314 and `npm run e2e` 131 passing (0 failed, 0 todo).
 Product Owner acceptance (2026-12-22): **all Sprint 3 stories are accepted:** LMS-18, LMS-17, LMS-25, LMS-19, LMS-22, LMS-6, LMS-5a and LMS-5b, plus LMS-42 (brought forward). **BUG-6 is closed.**
 
 ### Added
@@ -17,7 +17,7 @@ Product Owner acceptance (2026-12-22): **all Sprint 3 stories are accepted:** LM
 - **Question bank** (LMS-6): `quizzes.draw_count` ("Questions per attempt", 0 = all) and `quiz_attempts.question_ids`. The draw is stored when the attempt starts, so resuming shows the same questions; only drawn questions are graded and reviewed. `GET /api/quizzes/:id` adds `draw_count`, `questions_per_attempt` and `open_attempt`.
 - **"No length set" badge** (LMS-22, accepted): the course builder marks video lessons without a duration, with a **Set length** button and a summary.
 - **New 400 messages:** `Role must be learner, instructor, manager or admin` (LMS-25), `Questions per attempt must be between 1 and N (or 0 for all)`, `Answers must be lists of option numbers` (BUG-6), and the path messages listed in the README.
-- **Tests:** `npm test` 191 to 295 (new files `user-validation`, `reset-links`, `quiz-draw`, `quiz-draw.unit`, `seed-hosts`, `paths`, `path-certificates`); `npm run e2e` 62 to 117 (new `account-security`, `no-length-badge`, `question-bank`, `learning-paths`, `no-external-hosts`). The e2e harness now fails any test that reaches an unstubbed non-local host.
+- **Tests:** `npm test` 191 to 314 (new files `user-validation`, `reset-links`, `quiz-draw`, `quiz-draw.unit`, `quiz-settings`, `url-validation`, `seed-hosts`, `paths`, `path-certificates`); `npm run e2e` 62 to 131 (new `account-security`, `no-length-badge`, `question-bank`, `learning-paths`, `path-certificates`, `xss-sinks`, `no-external-hosts`). The e2e harness now fails any test that reaches an unstubbed non-local host.
 
 ### Changed
 - **Admin password change cancels the user's unused reset links** (LMS-18), in the same transaction as the password change, lock clear and session revocation.
@@ -29,6 +29,7 @@ Product Owner acceptance (2026-12-22): **all Sprint 3 stories are accepted:** LM
 - **Server-side validation of quiz settings and URLs** (Sprint 3 review): `POST /api/modules/:id/quizzes` and `PUT /api/quizzes/:id` now validate every setting, and lesson and course routes validate URLs. Exact 400 messages are in the README; nothing is saved on a 400.
 
 ### Fixed
+- **Quiz `position` is validated on update:** `PUT /api/quizzes/:id` returns 400 `Position must be a whole number from 0 to 100000` for any other value (`POST` ignores `position`). Found by the tech-lead delta review.
 - **BUG-6:** `POST /api/attempts/:id/submit` returned 500 when an answer was not a list of integers; it returns 400 and keeps the attempt open.
 
 ### Security
@@ -43,13 +44,14 @@ Product Owner acceptance (2026-12-22): **all Sprint 3 stories are accepted:** LM
 
 ### Upgrade notes
 - Migrations are automatic and additive; take a backup first.
-- **Startup resets invalid stored quiz settings.** `server/db.js` runs three `UPDATE`s on every start: a quiz whose `pass_mark` is not an integer from 0 to 100 gets 70, `max_attempts` not an integer from 0 to 1000 gets 3, and `time_limit_min` not an integer from 0 to 1440 gets 0. Only invalid rows change, valid ones are never touched, and it is idempotent. Runbook section 11c shows how to preview the rows first.
+- **Startup resets invalid stored quiz settings.** `server/db.js` runs three `UPDATE`s on every start: a quiz whose `pass_mark` is not an integer from 0 to 100 gets 70, `max_attempts` not an integer from 0 to 1000 gets 3, and `time_limit_min` not an integer from 0 to 1440 gets 0. Only invalid rows change, valid ones are never touched, and it is idempotent. Each start logs one warning per column when it changed rows (count only, no values; a second start logs nothing): `Quiz settings: reset N quiz row(s) with an invalid pass_mark to the default`, and the same with `max_attempts` and `time_limit_min` (defaults 70, 3 and 0 = no limit). Runbook section 11c shows what to grep for and how to preview the rows first.
 - **Legacy rows with bad URLs are left alone** (the server only validates writes). The UI no longer renders an unsafe stored URL, so such a lesson shows no video or attachment until staff replace the URL.
 - `POST /api/auth/register` and `POST /api/auth/reset` now reject non-string passwords with 400.
 - **Existing databases still point at the Google demo videos.** Run the idempotent `UPDATE` in [runbook section 11b](docs/ops/runbook.md#demo-videos-moved-to-public-demo-lms-42), then the query that lists remaining external media URLs.
 - Backup and restore are unchanged and include the new tables.
 
 ### Known issues and not delivered
+- **Evidence:** the tech-lead delta review of the review-driven hardening found 0 Blocker and 0 Major findings, and its 8 mutation checks were all caught by the tests; its findings n1 and n2 are fixed.
 - **Sprint 2 CI evidence is still pending:** the pull-request runs that confirm LMS-12 (Dependabot), LMS-14 (Playwright retry) and LMS-15 (action versions) have not been seen yet; the stakeholder opens the Sprint 2 PR.
 - **Sprint 4 groundwork is design only; nothing is implemented:** [ADR-0006](docs/adr/0006-video-provider-architecture.md) (video providers), [ADR-0008](docs/adr/0008-token-isolation-and-cookie-auth.md) (cookie auth) and [ADR-0009](docs/adr/0009-security-headers.md) (security headers) are Proposed (ADR-0006 partially accepted, with no Google-contacting code until the compliance gates are signed off). Auth tokens still live in `localStorage` and the server sends no security headers.
 - **BUG-7 (Minor, the lesson editor probed an unsafe legacy video URL for its length) is fixed** in the frontend; no script ever ran, so it was defence in depth.

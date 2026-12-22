@@ -408,6 +408,15 @@ defaults: `pass_mark` that is not an integer from 0 to 100 becomes 70, `max_atte
 becomes 3, and `time_limit_min` not an integer from 0 to 1440 becomes 0. Valid rows are never touched, and nothing else
 is rewritten: legacy lesson, attachment and course thumbnail URLs with bad schemes are **left as they are** (the UI
 refuses to render them; replace them in the editor, and find external ones with the query in section 11b).
+Each column that changed rows logs one warning at start-up, with a count and no values (a second start logs nothing):
+
+```
+Quiz settings: reset 2 quiz row(s) with an invalid pass_mark to the default
+Quiz settings: reset 1 quiz row(s) with an invalid max_attempts to the default
+Quiz settings: reset 1 quiz row(s) with an invalid time_limit_min to the default
+```
+
+Look for them with `docker compose logs lms | grep "Quiz settings: reset"` (defaults: 70, 3 and 0 = no limit).
 Take a backup first (section 5). To preview the affected rows before upgrading, run (read-only):
 
 ```js

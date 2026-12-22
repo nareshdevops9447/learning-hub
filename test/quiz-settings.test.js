@@ -108,13 +108,49 @@ test('draw_count rule is unchanged and nothing is saved when another field fails
   assert.match((await call(adminT, 'PUT', `/api/quizzes/${q.id}`, { draw_count: 5 })).data.error, /^Questions per attempt must be between 1 and 0/);
 });
 
-test('legacy rows with non-numeric or out-of-range settings are reset to defaults on startup; a valid row is untouched', () => {
-  const q1 = db.prepare("INSERT INTO quizzes (module_id, title, pass_mark, max_attempts, time_limit_min) VALUES (?, 'bad', 'abc', 'x', 99999)").run(mod).lastInsertRowid;
-  const q2 = db.prepare("INSERT INTO quizzes (module_id, title, pass_mark, max_attempts, time_limit_min) VALUES (?, 'good', 55, 0, 20)").run(mod).lastInsertRowid;
-  const r = spawnSync(process.execPath, ['--input-type=module', '-e', "await import('./server/db.js')"],
-    { cwd: path.resolve(import.meta.dirname, '..'), env: { ...process.env, LMS_DB: dbFile }, encoding: 'utf8' });
+test('PUT: position must be a whole number from 0 to 100000, all or nothing; POST ignores it', async () => {
+  const q = await newQuiz();
+  const snap = quizRow(q.id);
+  for (const v of ['abc', '5', 5.5, null, NaN, {}, [], [1], -1, 100001, true]) {
+    const r = await call(adminT, 'PUT', `/api/quizzes/${q.id}`, { title: 'Changed', position: v });
+    assert.equal(r.status, 400, JSON.stringify(v));
+    assert.equal(r.data.error, 'Position must be a whole number from 0 to 100000');
+    assert.deepEqual(quizRow(q.id), snap);
+  }
+  for (const v of [0, 100000, 7]) assert.equal((await call(adminT, 'PUT', `/api/quizzes/${q.id}`, { position: v })).data.position, v);
+  assert.equal((await call(adminT, 'PUT', `/api/quizzes/${q.id}`, { title: 'no position' })).data.position, 7, 'omitted keeps it');
+  assert.equal((await call(learnerT, 'PUT', `/api/quizzes/${q.id}`, { position: 'x' })).status, 403);
+  assert.equal((await newQuiz({ position: 'x' })).position, 1000, 'POST does not accept position');
+});
+
+const startDb = () => spawnSync(process.execPath, ['--input-type=module', '-e', "await import('./server/db.js')"],
+  { cwd: path.resolve(import.meta.dirname, '..'), env: { ...process.env, LMS_DB: dbFile }, encoding: 'utf8' });
+
+test('legacy rows with non-numeric or out-of-range settings are reset on startup with one count-only warning per column; valid rows untouched; a second start is silent', () => {
+  const ins = db.prepare('INSERT INTO quizzes (module_id, title, pass_mark, max_attempts, time_limit_min) VALUES (?, ?, ?, ?, ?)');
+  const q1 = ins.run(mod, 'bad1', 'abc', 'x', 1000000000).lastInsertRowid;
+  const q2 = ins.run(mod, 'bad2', 150, 1500, 'secret-value').lastInsertRowid;
+  const q3 = ins.run(mod, 'good', 55, 0, 20).lastInsertRowid;
+  const r = startDb();
   assert.equal(r.status, 0, r.stderr);
-  const a = quizRow(q1), b = quizRow(q2);
-  assert.deepEqual([a.pass_mark, a.max_attempts, a.time_limit_min], [70, 3, 0]);
-  assert.deepEqual([b.pass_mark, b.max_attempts, b.time_limit_min], [55, 0, 20]);
+  const row = (id) => { const x = quizRow(id); return [x.pass_mark, x.max_attempts, x.time_limit_min]; };
+  assert.deepEqual(row(q1), [70, 3, 0]);
+  assert.deepEqual(row(q2), [70, 3, 0]);
+  assert.deepEqual(row(q3), [55, 0, 20]);
+  const warns = r.stderr.split('\n').filter(l => l.startsWith('Quiz settings:'));
+  assert.deepEqual(warns, [
+    'Quiz settings: reset 2 quiz row(s) with an invalid pass_mark to the default',
+    'Quiz settings: reset 2 quiz row(s) with an invalid max_attempts to the default',
+    'Quiz settings: reset 2 quiz row(s) with an invalid time_limit_min to the default',
+  ]);
+  assert.doesNotMatch(r.stderr, /abc|secret-value|1000000000|1500/, 'no values are logged');
+  const again = startDb();
+  assert.equal(again.status, 0);
+  assert.doesNotMatch(again.stderr, /Quiz settings/);
+});
+
+test('a start that changes only one column warns for that column only', () => {
+  db.prepare('INSERT INTO quizzes (module_id, title, max_attempts) VALUES (?, ?, ?)').run(mod, 'one', 5000);
+  const warns = startDb().stderr.split('\n').filter(l => l.startsWith('Quiz settings:'));
+  assert.deepEqual(warns, ['Quiz settings: reset 1 quiz row(s) with an invalid max_attempts to the default']);
 });

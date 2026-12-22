@@ -4,25 +4,22 @@ Owner: qa-engineer · Branch `sprint-3` · Bugs: `docs/qa/bugs.md` · Plans: `do
 
 **How to read this:** a verdict is either **Ready for PO acceptance** or **Not ready**, with the evidence behind it. The PO accepts or rejects; QA does not. Every run below used a temp `LMS_DB` (in-process server, or the e2e harness with the parent-death watchdog), never the repo `data.db`. After each run, `pgrep -af server/server.js` showed no QA-started server.
 
-## Regression baseline for this page (latest, 2026-12-22)
-- **Code:** commit `9aa18c0` plus the working tree while the runs started. QA's then-uncommitted files: `test/e2e/learning-paths.e2e.cjs`, `test/e2e/path-certificates.e2e.cjs`, the new assertions in `test/e2e/question-bank.e2e.cjs`, and (from run 3 on) `test/e2e/xss-sinks.e2e.cjs`. Other agents were editing `public/app.js`, `server/db.js` and `server/server.js` for URL validation after these runs: the orchestrator's re-run is the one that counts for those changes.
-- **New and changed e2e files, 3 runs:** `node --test --test-concurrency=1 test/e2e/learning-paths.e2e.cjs test/e2e/path-certificates.e2e.cjs test/e2e/question-bank.e2e.cjs test/e2e/journeys.e2e.cjs`: each `# tests 42 # pass 42 # fail 0`.
-- **`test/e2e/xss-sinks.e2e.cjs`, 3 runs:** each `# tests 4 # pass 3 # fail 0 # todo 1`. The TODO is open bug BUG-7.
-- **`npm run e2e`, 3 consecutive runs:**
-  - run 1: `# tests 125 # pass 125 # fail 0 # todo 0`
-  - run 2: `# tests 125 # pass 125 # fail 0 # todo 0`
-  - run 3: `# tests 129 # pass 128 # fail 0 # todo 1`. The new xss file joined the glob, and its BUG-7 TODO is the only not-ok line.
-- **`npm test`:** `# tests 312 # pass 312 # fail 0`.
-- **API files, run on their own:**
+## Regression baseline for this page (final, 2026-12-22)
+- **Code:** commit `9aa18c0` plus the working tree at run time. That tree includes the BUG-7 fix, the backend's quiz-settings and URL validation, and QA's uncommitted e2e files `learning-paths`, `path-certificates`, `xss-sinks` and `question-bank`.
+- **`node --test test/e2e/xss-sinks.e2e.cjs`, 3 runs:** each `# tests 6 # pass 6 # fail 0 # cancelled 0 # skipped 0 # todo 0`.
+- **`npm run e2e`, 3 consecutive runs:** each `# tests 131 # suites 26 # pass 131 # fail 0 # cancelled 0 # skipped 0 # todo 0`.
+- **`npm test`, 3 consecutive runs:** each `# tests 314 # pass 314 # fail 0 # cancelled 0 # skipped 0 # todo 0`.
+- **Earlier per-file runs (same day):**
+  - learning-paths + path-certificates + question-bank + journeys: 3 runs, each 42/42
   - `test/paths.test.js`: 24/24
   - `test/path-certificates.test.js`: 10/10
   - `test/user-validation.test.js`: 37/37
   - `test/reset-links.test.js`: 7/7
   - `test/quiz-draw.test.js`: 14/14
   - `test/quiz-draw.unit.test.js`: 9/9
-- **Earlier flakiness checks:**
-  - `test/e2e/account-security.e2e.cjs`: 5 runs, each 23/23.
-  - `no-length-badge` + `question-bank`: 3 runs, each 17/17. At that point the question-bank file had 10 tests.
+  - `account-security`: 5 runs, each 23/23
+- **Open bugs:** none. BUG-1 to BUG-7 are all Fixed; BUG-6 and BUG-7 were verified by QA on 2026-12-22 (`docs/qa/bugs.md`).
+- **Stray servers:** after QA's runs, `pgrep -af server/server.js` showed no server started by QA. The only match was a harness server inside another agent's `npm run e2e`, which still had a live parent.
 - **Retro rule:** "green" still means the orchestrator re-runs `npm test` ×3 and `npm run e2e`. The counts above are QA's own runs.
 
 ## LMS-18: An admin password change cancels the user's outstanding reset links
@@ -160,6 +157,7 @@ What the 6 LMS-5b e2e tests cover:
 ## Q2 XSS audit: permanent regression test (not a story)
 | Item | Value |
 |---|---|
-| State | `test/e2e/xss-sinks.e2e.cjs` added and green. **BUG-7** (Minor, open, frontend) is tracked as a TODO test. |
+| State | `test/e2e/xss-sinks.e2e.cjs` (6 tests), green with `# todo 0`. **BUG-7** is fixed by the frontend and verified by QA: the TODO marker and the console filter are gone. A mutation reverting the `safeUrl()` guards fails the admin and BUG-7 tests. |
 | What it does | Hostile legacy rows are written directly into the harness temp DB: HTML in every text field; `javascript:`/`data:`/`java\tscript:` URLs in `video_url`, `attachment_url` and `thumbnail_url`; a quote/paren CSS payload in `thumbnail_url`; markup in `pass_mark`, `max_attempts`, `time_limit_min`, `draw_count`, `points` and `duration_sec`. Every screen that renders them is then opened as admin, instructor, manager, learner and signed out. Every screen is checked for: `window.__xss` undefined; no injected element; no `href`/`src`/`action`/`formaction`/`poster` with a dangerous scheme; no navigation to one; thumbnail `url()` closed with no extra declaration; quiz settings showing 0; zero page errors. |
 | Mutation check | Reverting the thumbnail `cssUrl` fix fails the admin, instructor and learner tests ("thumbnail style gained a color declaration"). Reverting the PDF iframe `safeUrl` alone fails the admin and learner tests ("dangerous URL attributes" on the PDF lesson). |
+| Server validation in the UI | `describe('Q2 server validation messages in the editors')`, 2 tests. **Quiz settings:** the request body is rewritten, because the number inputs' min/max block these values in the browser. The real server's 400 toasts are asserted: `Pass mark must be a whole number from 0 to 100`, `Max attempts must be a whole number from 0 to 1000`, `Time limit must be a whole number of minutes from 0 to 1440`. Nothing is saved and Save is re-enabled. **URLs typed by staff:** a video URL `javascript:alert(1)`, an attachment `data:text/html,…` and a thumbnail ` javascript:alert(1)` each give the real server toast (`Video URL …` / `Attachment URL …` / `Thumbnail URL must be an http(s) address or a path starting with /`), and nothing is saved. |

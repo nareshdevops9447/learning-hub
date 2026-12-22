@@ -163,9 +163,13 @@ addColumn('users', 'locked_until', 'locked_until TEXT');
 addColumn('quizzes', 'draw_count', 'draw_count INTEGER NOT NULL DEFAULT 0');
 addColumn('quiz_attempts', 'question_ids', 'question_ids TEXT');
 // Quiz settings used to be stored unvalidated: reset out-of-range or non-integer values to the column defaults (Sprint 3 review m2).
-db.exec(`UPDATE quizzes SET pass_mark = 70 WHERE typeof(pass_mark) <> 'integer' OR pass_mark NOT BETWEEN 0 AND 100`);
-db.exec(`UPDATE quizzes SET max_attempts = 3 WHERE typeof(max_attempts) <> 'integer' OR max_attempts NOT BETWEEN 0 AND 1000`);
-db.exec(`UPDATE quizzes SET time_limit_min = 0 WHERE typeof(time_limit_min) <> 'integer' OR time_limit_min NOT BETWEEN 0 AND 1440`);
+// A warning (count only, no values) is logged per column when rows were changed; a second start changes nothing and logs nothing.
+const warnQuizReset = (column, changed) => {
+  if (changed) console.warn(`Quiz settings: reset ${changed} quiz row(s) with an invalid ${column} to the default`);
+};
+warnQuizReset('pass_mark', db.prepare(`UPDATE quizzes SET pass_mark = 70 WHERE typeof(pass_mark) <> 'integer' OR pass_mark NOT BETWEEN 0 AND 100`).run().changes);
+warnQuizReset('max_attempts', db.prepare(`UPDATE quizzes SET max_attempts = 3 WHERE typeof(max_attempts) <> 'integer' OR max_attempts NOT BETWEEN 0 AND 1000`).run().changes);
+warnQuizReset('time_limit_min', db.prepare(`UPDATE quizzes SET time_limit_min = 0 WHERE typeof(time_limit_min) <> 'integer' OR time_limit_min NOT BETWEEN 0 AND 1440`).run().changes);
 // LMS-7 / ADR-0003: admin-issued single-use reset links. Only sha256(token) is stored.
 db.exec(`
 CREATE TABLE IF NOT EXISTS password_resets (
