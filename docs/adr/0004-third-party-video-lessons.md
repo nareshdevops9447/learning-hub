@@ -7,7 +7,7 @@
 ## Context
 LMS-4 wants instructors to use YouTube or Vimeo links as video lessons, with progress, resume and the 90% anti-skip rule working as they do for uploaded videos. Today:
 - `GET /api/lessons/:id` starts the watch clock (`lesson_progress.last_report_at = now`).
-- `POST /api/lessons/:id/progress` takes `{ position, duration, watched_delta }`. The server caps `watched_delta` at `elapsed * 2.05 + 1` seconds since the last beat (the `+ 1` is granted again on **every** request, see (c)), uses `duration = max(client, lessons.duration_sec, lesson_progress.duration)`, completes at `watched >= 0.9 * duration`, and stores `last_position` for resume (`server/server.js`, progress route).
+- *As found at spike time (before LMS-20 and LMS-16; now fixed, see (c)):* `POST /api/lessons/:id/progress` takes `{ position, duration, watched_delta }`. The server caps `watched_delta` at `elapsed * 2.05 + 1` seconds since the last beat (the `+ 1` is granted again on **every** request, see (c)), uses `duration = max(client, lessons.duration_sec, lesson_progress.duration)`, completes at `watched >= 0.9 * duration`, and stores `last_position` for resume (`server/server.js`, progress route).
 - `public/app.js` tracks a native `<video>`: `timeupdate` deltas count only when not seeking/paused and `d < 1.5 * max(1, playbackRate)`; heartbeat every 10 s, on pause, end and page leave.
 - The admin editor fills `duration_sec` by probing the URL with a `<video>` element. That cannot work for a YouTube or Vimeo page URL, so third-party lessons would be saved with `duration_sec = 0`.
 - The app sends no `Content-Security-Policy` header today. The bearer token is in `localStorage` (`lms_token`).
@@ -48,12 +48,12 @@ LMS-4 wants instructors to use YouTube or Vimeo links as video lessons, with pro
 | Vendor speed menu (Vimeo max 2x [V]; YouTube embed rates believed to be 0.25-2x, unverified [K]) | Same as native `<video>` | Yes. Credit is capped at about 2.05x wall clock. Faster rates, if a vendor adds them, earn less credit (fail-closed). The UI should show server `watched_seconds`, not the local count. |
 | Seeking in the vendor UI | YouTube: new, because there is no seek event. Detection is by polling (a jump larger than `1.5 * max(1, rate) * pollInterval` is ignored). Vimeo: `seeking`/`seeked` exist [V]. | Yes. Even if client detection is fooled, server credit is bounded by wall-clock time [P]. |
 | Ads, buffering, "Watch on YouTube" link-out | New | Yes, fail-closed: no `currentTime` progress means no credit. The learner may find it slower. |
-| Forged client (devtools) | Same as today | **Yes, after the prerequisite fix.** Then completion needs at least `0.9 / 2.05`, about 44%, of the duration in real wall-clock time with heartbeats. The server cannot prove that a human watched, for any provider. |
-| **Burst heartbeats** (many beats in a tight loop) | Existing bug, affects uploaded videos today | **No, until the prerequisite fix.** The `+ 1` s grace in `elapsed * 2.05 + 1` is per request, so each beat earns about 1 s whatever the wall-clock time. Peer review reproduced a 600 s lesson completed in 1.27 s with 538 beats; the tech-lead review reproduced it on snapshot `50aaef7` (538 beats, 1.30 s). Fix: `delta = clamp(watched_delta, 0, elapsed * 2.05)`. |
-| **Forged `duration` when `duration_sec = 0`** | Existing bug. LMS-4 would make it the default case, because the admin probe cannot read YouTube or Vimeo durations. | **No [P].** A learner sending `{duration: 1, watched_delta: 1}` completed the lesson at once (`{"completed":true,"duration":1}`), and the server wrote `lessons.duration_sec = 1` for everyone. |
-| **Forged huge `duration` when `duration_sec = 0`** | Existing bug (same write-back) | **No** (peer review). `{duration: 1e9}` writes `lessons.duration_sec = 1000000000`, so nobody can ever complete the lesson. A learner can also inflate their own `lesson_progress.duration` through the `max(...)`. |
+| Forged client (devtools) | Same as today | **Yes, closed by LMS-20 and LMS-16 (sprint-2)**, verified by `test/video-integrity.test.js` (LMS-20 AC1 to AC4, LMS-16 AC1 to AC7). Completion needs at least `0.9 / 2.05`, about 44%, of the duration in real wall-clock time with heartbeats. The server cannot prove that a human watched, for any provider. |
+| **Burst heartbeats** (many beats in a tight loop) | Existing bug, affects uploaded videos today | **Yes, closed by LMS-20 (sprint-2)**, verified by `test/video-integrity.test.js` LMS-20 AC1 to AC4 and the browser-level burst test in `test/e2e/video-integrity.e2e.cjs`. *Previously (before LMS-20):* No. The `+ 1` s grace in `elapsed * 2.05 + 1` is per request, so each beat earns about 1 s whatever the wall-clock time. Peer review reproduced a 600 s lesson completed in 1.27 s with 538 beats; the tech-lead review reproduced it on snapshot `50aaef7` (538 beats, 1.30 s). Fix shipped: `delta = clamp(watched_delta, 0, elapsed * 2.05)`. |
+| **Forged `duration` when `duration_sec = 0`** | Existing bug. LMS-4 would make it the default case, because the admin probe cannot read YouTube or Vimeo durations. | **Yes, closed by LMS-16 (sprint-2)**: the client `duration` is ignored and nothing is written to `lessons` (`test/video-integrity.test.js` LMS-16 AC1 to AC7). *Previously:* No [P]. A learner sending `{duration: 1, watched_delta: 1}` completed the lesson at once (`{"completed":true,"duration":1}`), and the server wrote `lessons.duration_sec = 1` for everyone. |
+| **Forged huge `duration` when `duration_sec = 0`** | Existing bug (same write-back) | **Yes, closed by LMS-16 (sprint-2)**: the write-back and the `max(...)` are gone, and a forged duration changes nothing (`test/video-integrity.test.js`). *Previously:* No (peer review). `{duration: 1e9}` writes `lessons.duration_sec = 1000000000`, so nobody can ever complete the lesson. A learner can also inflate their own `lesson_progress.duration` through the `max(...)`. |
 
-Conclusion: with the prerequisite fix (no per-request grace, staff duration only, no write-back), YouTube and Vimeo add **no new server-side bypass**. Every new vector is client-side and bounded by the existing cap.
+Conclusion: now that the prerequisite is implemented (LMS-20 and LMS-16; no per-request grace, staff duration only, no write-back), YouTube and Vimeo add **no new server-side bypass**. Every new vector is client-side and bounded by the existing cap.
 
 **d. Which duration to trust.**
 
@@ -112,18 +112,18 @@ Conclusion: with the prerequisite fix (no per-request grace, staff duration only
 - **LMS-4a, YouTube, 5 points:** adapter refactor, server URL parser for both providers, duration rule, YouTube adapter, editor duration pre-fill, e2e stub.
 - **LMS-4b, Vimeo, 3 points:** Vimeo adapter, stub, e2e.
 
-**Prerequisite (new Must bug in Sprint 2, about 2 points, independent of LMS-4; it affects uploaded videos today [P]):**
+**Prerequisite (implemented in Sprint 2 as LMS-20 and LMS-16; it affected uploaded videos before the fix [P]):**
 1. Remove the per-request `+ 1` s grace from the heartbeat cap: `delta = clamp(watched_delta, 0, elapsed * 2.05)`.
 2. Ignore the client `duration`; use `lessons.duration_sec` only, and store it in `lesson_progress.duration`.
 3. Drop the write-back to `lessons.duration_sec`.
 4. Video lessons with `duration_sec = 0` cannot complete (`duration_required: true`); create/update reject a video without `duration_sec` in `1..86400`.
-Details and tests: `docs/adr/0004-review-backend.md`. LMS-4 must not start before this ships.
+Details and tests: `docs/adr/0004-review-backend.md`. Shipped on sprint-2; this gate is met. See `docs/adr/0005-fail-closed-video-completion.md`.
 
 **Conditions on the YouTube part.** The YouTube API facts come from a secondary source and the ToS is unknown. If, before Sprint 3 planning, nobody can confirm the official IFrame API reference and Developer Policies on an unblocked network, ship LMS-4b (Vimeo, fully sourced) first and hold LMS-4a. That gives the "No-go until a follow-up spike" outcome for YouTube only. The follow-up spike would answer: ToS and Developer Policies on measuring playback; available embed playback rates; the referrer requirement; and nocookie behaviour.
 
 ## Consequences
 - **Positive:**
-  - Same server-side anti-skip guarantee for every provider once the prerequisite ships (credit at most about 2.05x wall clock; 90% of a staff-controlled duration).
+  - Same server-side anti-skip guarantee for every provider now that the prerequisite has shipped (credit at most about 2.05x wall clock; 90% of a staff-controlled duration).
   - No migration.
   - The adapter makes later providers cheap.
 - **Negative:**

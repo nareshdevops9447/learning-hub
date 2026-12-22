@@ -309,6 +309,32 @@ lesson, confirms the **Duration** field (pre-filled from the video's metadata wh
 type seconds, `m:ss` or `h:mm:ss`) and saves. Until a length is set, even a title-only edit returns 400 `Video lessons
 need a duration (duration_sec > 0)`. Time a learner already watched counts on their next heartbeat after the length is set.
 The course builder does not flag these lessons yet (backlog LMS-22), so use the query above to find them.
+This behaviour change was accepted by the stakeholder on 2026-12-22; see
+[README: Behaviour changes in 1.2.0](../../README.md#behaviour-changes-in-120-accepted-by-the-stakeholder-2026-12-22).
 
 Completions earned through the old heartbeat or duration exploits (before 1.2.0) are not revoked: nothing recorded how
 they were earned. Past certificates stay valid.
+
+**Optional audit (manual review only).** Nothing is revoked or flagged automatically. An admin who wants to look at
+possible exploit completions can list completed video lessons whose recorded watch time is below 90% of the staff-set
+length, or whose browser-reported `duration` differs from it (a forged duration). `lesson_progress` keeps only
+`completed_at` and `updated_at`, not a start time, so timing is judged by `watched_s` against `duration_sec`. Honest
+rows can match too (for example a duration edited after the learner watched), so treat each row as a lead, not proof:
+
+```js
+const { DatabaseSync } = require('node:sqlite');
+const db = new DatabaseSync(process.env.LMS_DB);
+db.exec('PRAGMA busy_timeout = 5000');
+console.table(db.prepare(`
+  SELECT u.id AS user_id, u.name AS learner, l.id AS lesson_id, l.title AS lesson, l.duration_sec,
+         round(p.watched_seconds) AS watched_s, p.duration AS browser_duration, p.completed_at,
+         CASE WHEN p.watched_seconds < 0.9 * l.duration_sec THEN 'watched < 90%' ELSE 'duration mismatch' END AS why
+  FROM lesson_progress p JOIN lessons l ON l.id = p.lesson_id JOIN users u ON u.id = p.user_id
+  WHERE p.completed = 1 AND l.type = 'video' AND l.duration_sec > 0
+    AND (p.watched_seconds < 0.9 * l.duration_sec OR (p.duration > 0 AND p.duration <> l.duration_sec))
+  ORDER BY p.completed_at DESC`).all());
+```
+
+To act on a row, reset that learner's lesson with a bound-parameter `UPDATE lesson_progress SET completed = 0,
+completed_at = NULL WHERE user_id = ? AND lesson_id = ?` after a backup (section 5); course progress recalculates on
+the learner's next change, and an issued certificate is not withdrawn by this.

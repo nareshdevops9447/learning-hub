@@ -28,12 +28,12 @@ deactivate the seeded accounts before exposing the service** (see the [runbook](
 - Upload videos/PDFs (stored in `uploads/`, streamed with HTTP Range so seeking works) or paste a video URL
 - Sequential mode: each item unlocks only when the previous one is complete (enforced server-side)
 - Draft / published courses, categories, levels, catalog search
-- **Duration field** (LMS-16): the lesson editor asks staff for each video's length as seconds (`270`), `m:ss` (`4:30`) or `h:mm:ss` (`1:04:30`), from 1 second to 24 hours, and shows what will be saved. It is pre-filled from the video's metadata and can be overwritten. Learners see a notice when a video has no length yet.
+- **Duration field** (LMS-16): the lesson editor asks staff for each video's length as seconds (`270`), `m:ss` (`4:30`) or `h:mm:ss` (`1:04:30`), from 1 second to 24 hours, and shows what will be saved. It is pre-filled from the video's metadata and can be overwritten. Learners see a notice when a video has no length yet. See [Behaviour changes in 1.2.0](#behaviour-changes-in-120-accepted-by-the-stakeholder-2026-12-22).
 
 **Progress tracking (per user)**
 - Video resume: the last position is saved, and the next visit continues from there
 - Anti-skip: a video completes only after **90% real playback time**. The browser counts only continuous playback, and the server caps every heartbeat by the wall-clock time since the last one (allowing up to 2× speed, with no per-request grace, so sending beats faster gains nothing). Seeking to the end or forging requests does not count.
-- The 90% is measured against the **staff-set duration** of the lesson only; the duration a browser reports is ignored. A video lesson with no duration (legacy rows with `duration_sec = 0`) still saves resume position and watch time but cannot complete until staff set one.
+- The 90% is measured against the **staff-set duration** of the lesson only; the duration a browser reports is ignored. A video lesson with no duration (legacy rows with `duration_sec = 0`) still saves resume position and watch time but cannot complete until staff set one ([details](#behaviour-changes-in-120-accepted-by-the-stakeholder-2026-12-22)).
 - Course % = completed lessons + passed assessments ÷ total items. This is recalculated on every change.
 - Last activity, due dates and overdue flags. A certificate is issued automatically at 100%.
 
@@ -259,7 +259,7 @@ All validation runs before any lookup or write, so a 400 saves nothing. In this 
   anything else must be a real calendar date in exactly that format (`2026-02-30`, `2026-13-45`, numbers and arrays are refused).
   Past dates are accepted.
 - **400** `user_ids must be a non-empty array of user ids` (see above).
-- **400** `Unknown user id: 99, 100` (T19 n1): one or more ids do not exist. A **manager** now gets this 400, not 403,
+- **400** `Unknown user id: 99, 100` (T19 n1): one or more ids do not exist. A **manager** now gets this 400, not 403 ([accepted change](#behaviour-changes-in-120-accepted-by-the-stakeholder-2026-12-22)),
   for a non-existent id; a real user outside their team still returns **403** `You can only assign your own team`.
 
 ### Other validation messages (Sprint 2)
@@ -296,6 +296,19 @@ Strings (`"60"`), decimals (`12.5`) and `null` are refused, not converted. A `PU
   `duration_required: true` (with `duration: 0`) means the lesson has no staff-set duration: position and capped
   watch time are saved but it cannot complete. Once staff set a duration, the time already credited counts on the
   next beat. `course_progress` is `null` unless this beat completed the lesson.
+
+## Behaviour changes in 1.2.0 (accepted by the stakeholder 2026-12-22)
+
+Three changes in 1.2.0 can surprise an existing installation. The stakeholder accepted all three on 2026-12-22.
+
+**1. Videos need a staff-set duration to complete.** Completion is measured against `lessons.duration_sec` only.
+- *Learners* see a "Length not set" notice on such a video. Their position and watch time are still saved, and the time already watched counts once staff set a length. The lesson, and so the course and its certificate, cannot finish until then.
+- *Staff*: a legacy video lesson (`duration_sec = 0`) is refused on **any** edit, even a title-only one, with 400 `Video lessons need a duration (duration_sec > 0)`, until a duration of 1 to 86400 seconds is set. In the course builder click **Edit** on the lesson, confirm the **Duration** field (`270`, `4:30` or `1:04:30`) and save.
+- *Admins, before learners get there*: list the affected lessons with the query in [runbook section 11](docs/ops/runbook.md#legacy-video-lessons-without-a-duration-lms-16) (`WHERE l.type = 'video' AND l.duration_sec = 0`). The demo seed has none.
+
+**2. Earlier completions are not revoked.** Lessons completed before 1.2.0 through the old exploits (burst heartbeats, forged durations) stay completed and their certificates stay valid. Nothing recorded how a completion was earned, so any automatic revocation would also hit honest learners. An admin who wants to review them can use the optional audit query at the end of runbook section 11; resets are manual.
+
+**3. `POST /api/enrollments` returns 400, not 403, for an unknown user id** (`Unknown user id: 99`), including for managers. A real user outside a manager's team still returns 403. A manager can therefore tell that an id does not exist.
 
 ## Architecture
 

@@ -31,12 +31,16 @@ Final regression on the released code: `npm test` 191/191 and `npm run e2e` 62/6
 - **Third-party video spike** (LMS-13): [ADR-0004](docs/adr/0004-third-party-video-lessons.md) (status **Proposed**) recommends a "Go" with reduced scope for YouTube/Vimeo lessons that keep the server-capped heartbeat; the peer review is in `docs/adr/0004-review-backend.md`. No production code was written for it.
 - **Tests:** `npm test` grew from 45 to 191 tests (new files `ci-config`, `enrollments`, `sql-scope`, `users`, `video-integrity`), and `npm run e2e` from 28 to 62 (new `validation` and `video-integrity` specs).
 
+### Upgrade notes
+Three behaviour changes were **accepted by the stakeholder on 2026-12-22**: video lessons with no duration cannot be completed until staff set one, completions earned through the old exploits are not revoked, and `POST /api/enrollments` returns 400 for unknown user ids. Admins should list legacy zero-duration lessons and fix them before learners reach them: see [README](README.md#behaviour-changes-in-120-accepted-by-the-stakeholder-2026-12-22) and runbook section 11.
+
 ### Changed
-- **Video completion fails closed** (LMS-16): the 90% rule is measured against the staff-set `duration_sec` only. The `duration` a browser reports is ignored and never written to the lesson.
+- **Video completion fails closed** (LMS-16, accepted by the stakeholder on 2026-12-22): the 90% rule is measured against the staff-set `duration_sec` only. The `duration` a browser reports is ignored and never written to the lesson.
   - A video lesson whose `duration_sec` is 0 saves resume position and capped watch time, but cannot complete (the heartbeat response says `duration_required: true`) until staff set a length. Such lessons block completion and certificates for their course until fixed; the demo seed has none.
   - **Staff must set a duration on the next edit of a legacy video lesson**: even a title-only edit returns 400 until they do.
   - `duration_sec` must be an integer 1 to 86400 for videos; strings, decimals and `null` are refused rather than converted.
-- **A manager now gets 400, not 403**, for `POST /api/enrollments` naming a user id that does not exist (`Unknown user id`). A real user outside the team still gets 403. A manager can therefore learn that an id does not exist.
+- **A manager now gets 400, not 403** (accepted by the stakeholder on 2026-12-22), for `POST /api/enrollments` naming a user id that does not exist (`Unknown user id`). A real user outside the team still gets 403. A manager can therefore learn that an id does not exist.
+- **Old exploit completions are not revoked** (accepted by the stakeholder on 2026-12-22): lessons completed before 1.2.0 through burst heartbeats or forged durations keep their completed state and certificates, because nothing recorded how they were earned. Runbook section 11 has an optional manual audit query.
 - `POST /api/enrollments` and the lesson routes validate their input before any write (`user_ids`, `due_date`, lesson `type`).
 - The e2e harness has orphan-server protection (BUG-5): the server child exits when the test process dies, so an interrupted run no longer leaves a server behind.
 - CI: actions moved to Node 24-runtime majors (`checkout@v6`, `setup-node@v6`, `cache@v5`, `upload-artifact@v6`) (LMS-15); the `e2e` job uses `npm ci`; `pull_request` stays unfiltered so Dependabot PRs run every job.
