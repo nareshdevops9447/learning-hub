@@ -242,3 +242,7 @@ input[aria-invalid="true"]:focus-visible, select[aria-invalid="true"]:focus-visi
 /* Sprint 3 UX review T25 (LMS-5b) m1: the public verify page (signed out, no app shell) had no page padding, so the
    certificate border and the toolbar touched the screen edges at 375px. */
 #root > #view:has(> .certificate) { padding: 1rem; }
+/* Sprint 3 UX fix (QA stress run, DejaVu fonts): the sr-only course names in the path Learners table are position:absolute,
+   and .table-wrap was not positioned, so they escaped its horizontal scroll and widened the page (scrollWidth 376-379 at
+   320/375px). Making the scroller their containing block keeps them clipped inside it. */
+.table-wrap { position: relative; }

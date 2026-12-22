@@ -253,3 +253,36 @@ describe('LMS-5b path certificate UI', () => {
     }
   });
 });
+
+describe('CI-2 race regressions (late responses after navigation)', () => {
+  // CI run 51113489938: "pageerror: Cannot set properties of null (setting 'innerHTML')" on a slow runner. Mark as
+  // complete awaits the API, then updates #courseBar; if the learner has navigated away meanwhile, that element is gone.
+  // The response is delayed here (the real server still answers) so the race happens every time, not only on slow CPUs.
+  test('CI-2: leaving the lesson while "Mark as complete" is in flight raises no page error, and the completion is kept', async () => {
+    const tag = uniq('race');
+    const [a, b] = [await makeCourse(`${tag} A`), await makeCourse(`${tag} B`)];
+    const u = await makeLearner(`${tag} Learner`);
+    const p = await makePath(`${tag} Path`, [a, b]);
+    await assign(p, u);
+    await complete(u, a);
+    const page = await signIn(u);
+    let release;
+    const gate = new Promise(r => { release = r; });
+    await page.route(`**/api/lessons/${b.lesson}/complete`, async route => {
+      const res = await route.fetch();          // the real server completes the lesson now
+      await gate;                               // ...but the browser only sees the answer after we navigated away
+      await route.fulfill({ response: res });
+    });
+    await page.goto(`/#/lesson/${b.lesson}`);
+    await page.getByRole('button', { name: 'Mark as complete' }).click();
+    await waitUntil(async () => (await pathCert(u, p.id)).length === 1, { message: 'server completed the course' });
+    await page.goto(`/#/path/${p.id}`);
+    await page.locator('h1', { hasText: `${tag} Path` }).waitFor();
+    release();
+    await page.waitForResponse(r => r.url().endsWith(`/api/lessons/${b.lesson}/complete`)).catch(() => {});
+    await page.waitForTimeout(500);             // let the late continuation run
+    await page.getByText('You completed this path.').waitFor();
+    await assertClean(page);
+    await closePage(page);
+  });
+});

@@ -109,7 +109,14 @@ const on = (pattern, fn, opts = {}) => routes.push({ re: new RegExp('^' + patter
   staff: pattern.startsWith('/admin/'), report: REPORT_ROUTES.includes(pattern), ...opts });
 const go = (hash) => { location.hash = hash; };
 
+// BUG-8: every render gets an id. Work that finishes later (a request, a timer, an event from the old view) calls
+// the alive() it captured and skips its DOM updates when the page has since been re-rendered or left.
+let renderId = 0;
+const viewToken = () => { const id = renderId; return () => id === renderId; };
+
 async function router() {
+  renderId++;
+  const alive = viewToken();
   state.cleanup.splice(0).forEach(fn => { try { fn(); } catch {} });
   // A query part (e.g. #/paths?tab=team) is not part of the route match; views read it from state.query.
   const [hash, qs = ''] = (location.hash.slice(1) || '/dashboard').split('?');
@@ -134,7 +141,8 @@ async function router() {
   const view = $('#view');
   view.innerHTML = '<p class="muted">Loading…</p>';
   try { await r.fn(view, ...params); }
-  catch (e) { view.innerHTML = `<div class="alert bad">${esc(e.message)}</div>`; }
+  catch (e) { if (alive()) view.innerHTML = `<div class="alert bad">${esc(e.message)}</div>`; }
+  if (!alive()) return;   // BUG-8: a newer render owns the page now; don't scroll or move its focus
   window.scrollTo(0, 0);
   // UX S3 T21 m2 (also T6 m2, T9 m1): a re-render removes the focused element, so focus would drop to <body>.
   // Move it to the new page's h1 unless the handler already placed focus; handlers that focus after `await router()` still win.
@@ -511,6 +519,7 @@ on('/course/:id', async (view, id) => {
 
 // ---------------------------------------------------------------- lesson player (with progress tracking)
 on('/lesson/:id', async (view, id) => {
+  const alive = viewToken();   // BUG-8: completion responses, heartbeats and video events can arrive after the learner has left
   const [l] = await Promise.all([api(`/api/lessons/${id}`)]);
   const course = await api(`/api/courses/${l.course.id}`);
   const items = course.modules.flatMap(m => [...m.lessons, ...m.quizzes]);
@@ -550,14 +559,15 @@ on('/lesson/:id', async (view, id) => {
 
   const onCourseProgress = (cp) => {
     if (!cp) return;
-    $('#courseBar').innerHTML = progressBar(cp.progress); $('#coursePct').textContent = `${cp.progress}% complete`;
-    if (cp.progress === 100) toast('🎉 Course complete — your certificate is ready!');
+    if (alive()) { $('#courseBar').innerHTML = progressBar(cp.progress); $('#coursePct').textContent = `${cp.progress}% complete`; }
+    if (cp.progress === 100) toast('🎉 Course complete — your certificate is ready!');   // toasts live outside the view
   };
-  const revealNext = () => { const n = $('#nextBtn'); if (n) { n.style.display = ''; n.classList.add('primary'); } };
+  const revealNext = () => { const n = alive() && $('#nextBtn'); if (n) { n.style.display = ''; n.classList.add('primary'); } };
 
   const doneBtn = $('#doneBtn');
   if (doneBtn) doneBtn.onclick = async () => {
-    const r = await api(`/api/lessons/${l.id}/complete`, { method: 'POST' });
+    let r;
+    try { r = await api(`/api/lessons/${l.id}/complete`, { method: 'POST' }); } catch (err) { return toast(err.message); }
     doneBtn.remove(); toast('Lesson completed'); onCourseProgress(r.course_progress); revealNext();
   };
 
@@ -570,7 +580,7 @@ on('/lesson/:id', async (view, id) => {
   // so the bar is hidden and the label says why, consistent with the notice. Lessons with a duration are unchanged.
   let noDuration = false;
   const setNoDuration = (on) => {
-    if (on === noDuration) return;
+    if (on === noDuration || !alive()) return;
     noDuration = on;
     const n = $('#durNotice'), st = $('#watchStatus');
     n.innerHTML = on ? `<div class="alert warn">This video can't be marked complete until your instructor sets its length.</div>` : '';
@@ -580,12 +590,14 @@ on('/lesson/:id', async (view, id) => {
   };
   let serverDur = l.duration_sec || 0;
   const updateUi = (dur) => {
+    if (!alive()) return;
     if (noDuration) { $('#watchLabel').textContent = 'Progress is saved; completion needs the video length'; return; }
     const pct = dur ? Math.min(100, Math.round(watched / dur * 100)) : 0;
     $('#watchLabel').textContent = `Watched ${pct}%`; $('#watchBar').innerHTML = progressBar(pct);
   };
   if (!completed && !(l.duration_sec > 0)) setNoDuration(true);
   v.addEventListener('loadedmetadata', () => {
+    if (!alive()) return;
     if (l.last_position && l.last_position < v.duration - 3) { v.currentTime = l.last_position; toast(`Resuming at ${fmtTime(l.last_position)}`); }
     updateUi(v.duration);
   }, { once: true });
@@ -613,17 +625,25 @@ on('/lesson/:id', async (view, id) => {
       if (!completed) setNoDuration(!!r.duration_required || !(serverDur > 0));
       updateUi(serverDur || v.duration);
       if (r.just_completed && !completed) {
-        completed = true; $('#watchStatus').textContent = 'Completed'; $('#watchStatus').className = 'badge ok';
+        completed = true;
+        const st = alive() && $('#watchStatus'); if (st) { st.textContent = 'Completed'; st.className = 'badge ok'; }
         toast('Lesson completed ✓'); revealNext(); onCourseProgress(r.course_progress);
       }
     } catch (e) { pending += body.watched_delta; }
   };
   const timer = setInterval(() => { if (!v.paused) beat(); }, 10000);
-  v.addEventListener('pause', () => beat());
-  v.addEventListener('ended', () => beat());
+  const onPause = () => beat();
+  v.addEventListener('pause', onPause);
+  v.addEventListener('ended', onPause);
   const leave = () => beat(true);
   window.addEventListener('pagehide', leave);
-  state.cleanup.push(() => { clearInterval(timer); window.removeEventListener('pagehide', leave); if (!v.paused || pending) beat(true); v.pause(); });
+  // BUG-8: on leaving, send the last beat as a beacon, then stop the old video's listeners from starting more requests or DOM updates.
+  state.cleanup.push(() => {
+    clearInterval(timer); window.removeEventListener('pagehide', leave);
+    if (!v.paused || pending) beat(true);
+    v.removeEventListener('pause', onPause); v.removeEventListener('ended', onPause);
+    v.pause();
+  });
 });
 
 // ---------------------------------------------------------------- quiz / assessment
@@ -657,11 +677,13 @@ on('/quiz/:id', async (view, id) => {
       <tbody>${q.attempts.filter(a => a.submitted_at).map((a, i, arr) => `<tr><td>${arr.length - i}</td><td>${fmtDate(a.submitted_at)}</td><td>${num(a.score)}%</td>
       <td>${a.passed ? '<span class="badge ok">Passed</span>' : '<span class="badge bad">Failed</span>'}</td></tr>`).join('')}</tbody></table></div>` : ''}
     ${isStaff() ? `<p><a class="btn sm" href="#/admin/quiz/${q.id}">Edit questions</a></p>` : ''}`;
-  const sb = $('#startBtn'); if (sb) sb.onclick = () => takeQuiz(view, q);
+  const sb = $('#startBtn'); if (sb) sb.onclick = () => takeQuiz(view, q).catch(err => toast(err.message));
 });
 
 async function takeQuiz(view, quiz) {
+  const alive = viewToken();   // BUG-8: the start/submit responses can arrive after the learner has left the quiz
   const a = await api(`/api/quizzes/${quiz.id}/start`, { method: 'POST' });
+  if (!alive()) return;
   // LMS-6: numbering uses the drawn set (question_count = questions returned), never the pool position.
   const k = a.question_count ?? a.questions.length;
   view.innerHTML = `
@@ -676,17 +698,17 @@ async function takeQuiz(view, quiz) {
       <button class="btn primary">Submit answers</button>
     </form>`;
   $('h1', view).focus();
-  const answeredCount = () => a.questions.filter(qq => $$(`[name=q${qq.id}]:checked`).length).length;
-  $('#quizForm').addEventListener('change', () => { $('#quizProgress').textContent = `${answeredCount()} of ${k} answered`; });
+  const answeredCount = () => a.questions.filter(qq => $$(`[name=q${qq.id}]:checked`, view).length).length;
+  $('#quizForm', view).addEventListener('change', () => { $('#quizProgress', view).textContent = `${answeredCount()} of ${k} answered`; });
   let submitted = false;
   const submit = async () => {
     if (submitted) return; submitted = true;
     const answers = {};
-    for (const qq of a.questions) answers[qq.id] = $$(`[name=q${qq.id}]:checked`).map(i => Number(i.value));
+    for (const qq of a.questions) answers[qq.id] = $$(`[name=q${qq.id}]:checked`, view).map(i => Number(i.value));
     const r = await api(`/api/attempts/${a.attempt_id}/submit`, { method: 'POST', body: { answers } });
-    showResult(view, quiz, r);
+    if (alive()) showResult(view, quiz, r);
   };
-  $('#quizForm').onsubmit = (e) => {
+  $('#quizForm', view).onsubmit = (e) => {
     e.preventDefault();
     const unanswered = k - answeredCount();
     if (unanswered && !confirm(`${unanswered} of ${k} questions are unanswered. Submit anyway?`)) return;
@@ -696,7 +718,7 @@ async function takeQuiz(view, quiz) {
     const end = new Date(a.deadline).getTime();
     const tick = () => {
       const s = Math.max(0, (end - Date.now()) / 1000);
-      const el = $('#timer'); if (el) el.textContent = `⏱ ${fmtTime(s)}`;
+      const el = $('#timer', view); if (el) el.textContent = `⏱ ${fmtTime(s)}`;
       if (s <= 0) { clearInterval(t); toast('Time is up — submitting'); submit().catch(e => toast(e.message)); }
     };
     const t = setInterval(tick, 1000); tick(); state.cleanup.push(() => clearInterval(t));
@@ -877,7 +899,8 @@ on('/admin/path/:id', async (view, id) => {
   desc.addEventListener('input', () => setFieldError(desc, 'pfDescErr', ''));
   const addSel = () => $('#pfAdd');
   const coursesErr = (msg) => {
-    $('#pfCoursesErr').textContent = msg || '';
+    const errEl = $('#pfCoursesErr'); if (!errEl) return;   // BUG-8: a save error can arrive after the form is gone
+    errEl.textContent = msg || '';
     const a = addSel();
     if (a) { if (msg) a.setAttribute('aria-invalid', 'true'); else a.removeAttribute('aria-invalid'); describedBy(a, 'pfCoursesErr', !!msg); }
   };
@@ -1655,7 +1678,7 @@ on('/admin/quiz/:id', async (view, id) => {
       return toast(err.message);
     } finally { qsSave.disabled = false; qsSave.textContent = 'Save settings'; }
     q.draw_count = k;
-    $('#qsPoolHead').textContent = `${k > 0 ? 'Questions in the pool' : 'Questions'} (${pool})`;
+    const head = $('#qsPoolHead'); if (head) head.textContent = `${k > 0 ? 'Questions in the pool' : 'Questions'} (${pool})`;
     toast('Saved');
   };
   $$('[data-delqq]').forEach(b => b.onclick = async () => { await api(`/api/questions/${b.dataset.delqq}`, { method: 'DELETE' }); router(); });

@@ -154,6 +154,30 @@ async function routeExternal(context, base) {
 }
 
 /**
+ * CI-2: an uncaught page error with where it happened, so a CI annotation is enough to find the line.
+ * `pageerror: <message> @ <up to 4 top frames>`, frames as `fn (/app.js:553:20)` with the origin stripped,
+ * control characters removed, at most 600 characters.
+ */
+function describePageError(e, base) {
+  const origin = new URL(base).origin;
+  const frames = String(e.stack || '').split('\n').map(l => l.trim()).filter(l => l.startsWith('at ')).slice(0, 4)
+    .map(l => l.slice(3).split(origin).join(''));
+  const text = `pageerror: ${e.message}${frames.length ? ' @ ' + frames.join(' < ') : ''}`;
+  return text.replace(/[\u0000-\u001f\u007f]+/g, ' ').slice(0, 600);
+}
+
+/**
+ * CI-2: E2E_CPU_THROTTLE=<n> (n > 1) slows every page's CPU n times through CDP (Emulation.setCPUThrottlingRate),
+ * to surface timing races that only show on slower CI runners. Off by default.
+ */
+async function throttleCpu(page) {
+  const rate = Number(process.env.E2E_CPU_THROTTLE || 0);
+  if (!(rate > 1)) return;
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate });
+}
+
+/**
  * New isolated context + page with error collectors attached (LMS-2 AC2).
  * Call assertNoPageErrors(page) at the end of every test.
  */
@@ -162,7 +186,8 @@ async function newPage(browser, base, opts = {}) {
   await routeExternal(context, base);
   const page = await context.newPage();
   page.errors = [];
-  page.on('pageerror', e => page.errors.push(`pageerror: ${e.message}`));
+  page.on('pageerror', e => page.errors.push(describePageError(e, base)));
+  await throttleCpu(page);
   page.on('console', m => { if (m.type() === 'error') page.errors.push(`console.error: ${m.text()}`); });
   page.on('dialog', d => d.accept());
   return page;
@@ -207,5 +232,5 @@ async function waitUntil(fn, { timeout = 20000, interval = 250, message = 'condi
 
 async function closePage(page) { await page.context().close(); }
 
-module.exports = { ROOT, FIXTURE_VIDEO, USERS, freePort, startServer, launchBrowser, routeExternal, stubVideo, newPage,
+module.exports = { ROOT, FIXTURE_VIDEO, USERS, freePort, startServer, launchBrowser, routeExternal, stubVideo, newPage, describePageError, throttleCpu,
   assertNoPageErrors, login, loginAs, apiFromPage, waitUntil, closePage };
