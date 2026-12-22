@@ -375,6 +375,13 @@ List and detail items: `id, title, description, course_count` (published courses
 - `POST /api/quizzes/:id/start` draws once and stores the ids; calling it again while an attempt is open returns the same questions in the same order and uses no attempt. With the quiz's `shuffle` off, drawn questions keep quiz order; on, they are in draw order.
 - `POST /api/attempts/:id/submit` grades only the drawn questions and ignores answers to others. **400** `Answers must be lists of option numbers` (BUG-6, was a 500) when `answers` is not an object or a value is not a list of integers; nothing is graded and the attempt stays open (`null` or a missing value means unanswered).
 
+### Quiz settings and URL validation (Sprint 3 review)
+Staff only. Checked before any write, so a **400** saves nothing. Fields absent from a `PUT` are left alone.
+- `POST /api/modules/:id/quizzes`, `PUT /api/quizzes/:id`: **400** `Title is required (200 characters at most)`, `Description must be at most 2000 characters`, `Pass mark must be a whole number from 0 to 100`, `Max attempts must be a whole number from 0 to 1000` (0 = unlimited), `Time limit must be a whole number of minutes from 0 to 1440` (0 = none), `Shuffle must be true or false`. Numbers are not coerced: `"70"`, `70.5` and `null` are refused.
+- Lesson create and update: **400** `Video URL must be an http(s) address or a path starting with /` and `Attachment URL must be an http(s) address or a path starting with /`. Course create and update: **400** `Thumbnail URL must be an http(s) address or a path starting with /`. An empty value or `null` clears the field.
+- A URL is accepted when it is an absolute `http(s)` address without credentials, or a same-origin path with a single leading `/`. `javascript:`, `data:`, `vbscript:`, `blob:` and `file:` URLs, whitespace, backslashes, quotes, angle brackets, backticks and anything over 2048 characters are refused. **External hosts are still allowed** (a product decision, LMS-47, is pending).
+- **Startup cleanup:** every start resets invalid stored quiz settings (`pass_mark`, `max_attempts`, `time_limit_min` that are not integers or are out of range) to 70, 3 and 0. Valid rows are not touched; legacy bad URLs are left in place and are not rendered by the UI. See [runbook section 11c](docs/ops/runbook.md#11c-what-the-130-startup-does-to-existing-data).
+
 ## Behaviour changes in 1.2.0 (accepted by the stakeholder 2026-12-22)
 
 Three changes in 1.2.0 can surprise an existing installation. The stakeholder accepted all three on 2026-12-22.

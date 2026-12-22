@@ -1,6 +1,7 @@
-# Sprint 3: iteration 3 (started 2026-12-22)
+# Sprint 3: iteration 3 (2026-12-22, started and closed the same calendar day; closed on the board)
 **Goal:** Close the account-security gaps (LMS-18, 17, 25), make legacy video lessons without a length visible (LMS-22), and deliver the question bank (LMS-6) and learning paths with a path certificate (LMS-5a, 5b), with no dependency on YouTube or Vimeo.
-**Capacity:** 20 pts · **Committed:** 20 pts (+ LMS-19, 1 pt, stretch, not counted)
+**Capacity:** 20 pts · **Committed:** 20 pts (+ LMS-19, 1 pt, stretch, delivered)
+**Outcome:** **20 of 20 committed accepted, stretch LMS-19 accepted: planned scope 21.** LMS-42 (2 pts) was brought forward from Sprint 4 and is reported separately. About 7 to 7.5 points of unplanned security hardening (Q1, Q2, Q3) were absorbed on top, so the real effort was about 30 points against a capacity of 20. Branch `sprint-3`, last commit `9aa18c0` plus uncommitted working-tree changes at close (see Evidence). **Not closed against the sprint PR:** the Sprint 3 PR and its CI run (including the `docker` job for LMS-42 AC5) do not exist yet.
 **Branch:** `sprint-3` (base `1a2d951`). Task detail (designs, ACs, file ownership): `docs/scrum/sprints/sprint-3-tasks.md` (tech lead). Stories and PO capacity box: `docs/scrum/backlog.md`.
 
 ## Stakeholder decisions of 2026-12-22 (recorded)
@@ -13,17 +14,21 @@
 7. **Sprint 2 PR and PR #1** (and branch `ci-failure-check`) are owned by the stakeholder: open and merge the Sprint 2 PR, close PR #1, delete throwaway branches. The agents cannot do this.
 
 ## Sprint backlog
-| Story | Pts | Status |
+| Story | Pts | Status (PO verdict, 2026-12-22) |
 |---|---|---|
-| LMS-18 Reset links cancelled on admin password change | 1 | In progress (T1) |
-| LMS-17 Password minimum on admin-created users | 1 | To do (T2) |
-| LMS-25 Role validation on user create/edit (AC5 declined, split to LMS-38) | 1 | To do (T3) |
-| LMS-22 "No length set" badge | 1 | To do (T8) |
-| LMS-6 Question bank and randomised quizzes | 5 | In progress (T11, T12) |
-| LMS-5a Learning paths: build, assign, track | 8 (tech-lead re-estimate; PO 5) | To do (T17) |
-| LMS-5b Path certificate | 3 | To do (T23) |
-| **Committed total** | **20** | accepted 0 |
-| LMS-19 Whitespace-only passwords rejected, **STRETCH** | 1 | To do (T4, T5b). Decision at the end of G1 |
+| LMS-18 Reset links cancelled on admin password change | 1 | Accepted (round 1) |
+| LMS-17 Password minimum on admin-created users | 1 | Accepted (round 1) |
+| LMS-25 Role validation on user create/edit (AC5 declined, split to LMS-38) | 1 | Accepted (round 1) |
+| LMS-22 "No length set" badge | 1 | Accepted (round 2) |
+| LMS-6 Question bank and randomised quizzes | 5 | Accepted (round 3, after UX Majors M2 and M3 were fixed) |
+| LMS-5a Learning paths: build, assign, track | 8 (tech-lead re-estimate; PO 5) | Accepted (round 3) |
+| LMS-5b Path certificate | 3 | Accepted (round 3) |
+| **Committed total** | **20** | **accepted 20** |
+| LMS-19 Whitespace-only passwords rejected, STRETCH | 1 | Accepted (round 1, with a documented register-form deviation) |
+| LMS-42 Self-hosted demo videos, no Google request (brought forward from Sprint 4 Track P, not committed) | 2 | Accepted (round 2). AC3 (runbook SQL for existing DBs) is documented; AC5 (`docker` CI job) needs the sprint PR run |
+| BUG-6 Quiz submit returned 500 on a non-list answer | 0 (absorbed in LMS-6) | Closed (fixed, verified by QA) |
+| BUG-7 Lesson editor duration probe loaded an unsanitised legacy `video_url` | 0 | Fixed (frontend); the TODO test now reports ok |
+| Q1, Q2, Q3 unplanned security hardening (see Scope changes) | about 7 to 7.5 (not counted) | Done and verified; covered by the tech review delta and new tests |
 
 Out of the sprint: LMS-24, LMS-21 (spare-capacity items, not pulled in), LMS-23, LMS-38, LMS-4a/4b, LMS-37.
 
@@ -45,51 +50,62 @@ Out of the sprint: LMS-24, LMS-21 (spare-capacity items, not pulled in), LMS-23,
 Retro action items 1 to 3 and 11 (CI conditions after the Sprint 2 PR, stakeholder clean-up, Sprint 2 doc leftovers, planning inputs) are tracked in the Sprint 2 retro check at the end of this file.
 
 ## Tasks
-Status key: To do · In progress · Blocked · Done. Parallel group = G0 to G6 (see below). Full summaries, contracts and ACs are in `sprint-3-tasks.md`.
+Status key: To do · In progress · Blocked · Done. Rows A1 to A10 were added during the sprint (IDs assigned by the Scrum Master at close; owners and files inferred from the backlog, QA and review documents). Parallel group = G0 to G6 (see below). Full summaries, contracts and ACs are in `sprint-3-tasks.md`.
 | # | Task | Owner agent | Files | Depends on | Group | Status |
 |---|---|---|---|---|---|---|
-| G0 | Sprint 2 CI conditions (retro item 1) | devops-engineer | CI evidence in `CHANGELOG.md`/`docs/ops/` | stakeholder opens Sprint 2 PR | G0 | To do (waiting on stakeholder) |
-| T0 | QA test plans for all stories | qa-engineer | `docs/qa/LMS-18-test-plan.md`, `LMS-17-19-25-test-plan.md`, `LMS-22-test-plan.md`, `LMS-6-test-plan.md`, `LMS-5-test-plan.md` | none | G0 | In progress |
-| T1 | LMS-18 cancel reset links in `PUT /api/users/:id` tx | backend-developer (A) | `server/server.js`, `test/reset-links.test.js` | none | G1 | In progress |
-| T2 | LMS-17 length-only `passwordOk` on `POST /api/users` | backend-developer (A) | `server/server.js`, `test/user-validation.test.js` | T1 | G1 | To do |
-| T3 | LMS-25 role allow-list on POST and PUT | backend-developer (A) | `server/server.js`, `test/user-validation.test.js` | T2 | G1 | To do |
-| T4 | **LMS-19 STRETCH** whitespace rule, 4 routes | backend-developer (A) | `server/server.js`, `test/user-validation.test.js` | T3 | G1 (only if on time) | To do |
-| T5 | LMS-17/18/25 UI in `#uf` | frontend-developer | `public/app.js`, `public/styles.css` | UX spec; contract from design notes; browser check after T3 | G1 | In progress |
+| G0 | Sprint 2 CI conditions (retro item 1) | devops-engineer | CI evidence in `CHANGELOG.md`/`docs/ops/` | stakeholder opens Sprint 2 PR | G0 | Open: waits on the stakeholder opening the Sprint 2 PR (not a team task) |
+| T0 | QA test plans for all stories | qa-engineer | `docs/qa/LMS-18-test-plan.md`, `LMS-17-19-25-test-plan.md`, `LMS-22-test-plan.md`, `LMS-6-test-plan.md`, `LMS-5-test-plan.md` | none | G0 | Done |
+| T1 | LMS-18 cancel reset links in `PUT /api/users/:id` tx | backend-developer (A) | `server/server.js`, `test/reset-links.test.js` | none | G1 | Done |
+| T2 | LMS-17 length-only `passwordOk` on `POST /api/users` | backend-developer (A) | `server/server.js`, `test/user-validation.test.js` | T1 | G1 | Done |
+| T3 | LMS-25 role allow-list on POST and PUT | backend-developer (A) | `server/server.js`, `test/user-validation.test.js` | T2 | G1 | Done |
+| T4 | **LMS-19 STRETCH** whitespace rule, 4 routes | backend-developer (A) | `server/server.js`, `test/user-validation.test.js` | T3 | G1 (only if on time) | Done (stretch shipped) |
+| T5 | LMS-17/18/25 UI in `#uf` | frontend-developer | `public/app.js`, `public/styles.css` | UX spec; contract from design notes; browser check after T3 | G1 | Done |
 | T5b | **LMS-19 STRETCH** client `pwProblem` | frontend-developer | `public/app.js` | T5, T4 | G1 (only if on time) | To do |
-| T6 | UX review T5 (+T5b) | ux-designer | `docs/design/sprint-3-ux-review.md` | T5 | G1 | To do |
-| T7 | e2e LMS-17/25/18 (+19) | qa-engineer | `test/e2e/account-security.e2e.cjs` | T3, T5, T6 | G2 | To do |
-| T8 | LMS-22 badge, alert, Set length | frontend-developer | `public/app.js`, `public/styles.css` | T5 (T5b if not cut) | G2 | To do |
-| T9 | UX review T8 | ux-designer | `docs/design/sprint-3-ux-review.md` | T8, T6 | G2 | To do |
-| T10 | e2e LMS-22 | qa-engineer | `test/e2e/no-length-badge.e2e.cjs` | T8, T9 | G3 | To do |
-| T11 | LMS-6 `quiz-draw` module and unit tests | backend-developer (B) | `server/quiz-draw.js`, `test/quiz-draw.unit.test.js` | none | G1 | In progress |
-| T12 | LMS-6 schema columns | backend-developer (B) | `server/db.js` | none | G1 | In progress |
-| T13 | LMS-6 wire into quiz routes | backend-developer (A) | `server/server.js`, `test/quiz-draw.test.js` | T4 (or T3 if LMS-19 cut), T11, T12 | G2 | To do |
-| T14 | LMS-6 UI (editor, learner, resume) | frontend-developer | `public/app.js`, `public/styles.css` | T8 | G3 | To do |
-| T15 | UX review T14 | ux-designer | `docs/design/sprint-3-ux-review.md` | T14, T9 | G3 | To do |
-| T16 | e2e LMS-6 | qa-engineer | `test/e2e/question-bank.e2e.cjs` | T13, T14, T15 | G4 | To do |
-| T17 | LMS-5 path tables, re-entrant `tx` | backend-developer (B) | `server/db.js` | T12 | G2 | To do |
-| T18 | LMS-5a `paths.js` and tests | backend-developer (B) | `server/paths.js`, `test/paths.test.js` | T17 | G2 | To do |
-| T19 | LMS-5a mount, enrolment helper extraction | backend-developer (B) | `server/server.js`, `server/paths.js`, `test/paths.test.js` | T13, T18 | G3 | To do |
-| T20 | LMS-5a UI (admin paths, path page, My/Team) | frontend-developer | `public/app.js`, `public/styles.css` | T14 | G4 | To do |
-| T21 | UX review T20 | ux-designer | `docs/design/sprint-3-ux-review.md` | T20, T15 | G4 | To do |
-| T22 | e2e LMS-5a | qa-engineer | `test/e2e/learning-paths.e2e.cjs` | T19, T20, T21 | G5 | To do |
-| T23 | LMS-5b path certificates in same tx | backend-developer (B) | `server/paths.js`, `server/server.js`, `test/path-certificates.test.js` | T19 | G4 | To do |
-| T24 | LMS-5b UI (certificate kinds, path variant) | frontend-developer | `public/app.js`, `public/styles.css` | T20 | G5 | To do |
-| T25 | UX review T24 | ux-designer | `docs/design/sprint-3-ux-review.md` | T24, T21 | G5 | To do |
-| T26 | e2e LMS-5b | qa-engineer | `test/e2e/path-certificates.e2e.cjs` | T23, T24, T25 | G6 | To do |
-| T27 | README API sections | backend-developer (A) | `README.md` | T23 (and T4 if LMS-19) | G5 | To do |
-| T28 | Tech-lead code review (per story, frozen snapshot) | tech-lead | `docs/scrum/sprints/sprint-3-review-tech.md` | per story, see tasks file | G1 to G6 | To do |
-| T29 | CHANGELOG and ops runbook | devops-engineer | `CHANGELOG.md`, `docs/ops/runbook.md` | T27 | G6 | To do |
+| T6 | UX review T5 (+T5b) | ux-designer | `docs/design/sprint-3-ux-review.md` | T5 | G1 | Done |
+| T7 | e2e LMS-17/25/18 (+19) | qa-engineer | `test/e2e/account-security.e2e.cjs` | T3, T5, T6 | G2 | Done |
+| T8 | LMS-22 badge, alert, Set length | frontend-developer | `public/app.js`, `public/styles.css` | T5 (T5b if not cut) | G2 | Done |
+| T9 | UX review T8 | ux-designer | `docs/design/sprint-3-ux-review.md` | T8, T6 | G2 | Done |
+| T10 | e2e LMS-22 | qa-engineer | `test/e2e/no-length-badge.e2e.cjs` | T8, T9 | G3 | Done |
+| T11 | LMS-6 `quiz-draw` module and unit tests | backend-developer (B) | `server/quiz-draw.js`, `test/quiz-draw.unit.test.js` | none | G1 | Done |
+| T12 | LMS-6 schema columns | backend-developer (B) | `server/db.js` | none | G1 | Done |
+| T13 | LMS-6 wire into quiz routes | backend-developer (A) | `server/server.js`, `test/quiz-draw.test.js` | T4 (or T3 if LMS-19 cut), T11, T12 | G2 | Done |
+| T14 | LMS-6 UI (editor, learner, resume) | frontend-developer | `public/app.js`, `public/styles.css` | T8 | G3 | Done |
+| T15 | UX review T14 | ux-designer | `docs/design/sprint-3-ux-review.md` | T14, T9 | G3 | Done |
+| T16 | e2e LMS-6 | qa-engineer | `test/e2e/question-bank.e2e.cjs` | T13, T14, T15 | G4 | Done |
+| T17 | LMS-5 path tables, re-entrant `tx` | backend-developer (B) | `server/db.js` | T12 | G2 | Done |
+| T18 | LMS-5a `paths.js` and tests | backend-developer (B) | `server/paths.js`, `test/paths.test.js` | T17 | G2 | Done |
+| T19 | LMS-5a mount, enrolment helper extraction | backend-developer (B) | `server/server.js`, `server/paths.js`, `test/paths.test.js` | T13, T18 | G3 | Done |
+| T20 | LMS-5a UI (admin paths, path page, My/Team) | frontend-developer | `public/app.js`, `public/styles.css` | T14 | G4 | Done |
+| T21 | UX review T20 | ux-designer | `docs/design/sprint-3-ux-review.md` | T20, T15 | G4 | Done |
+| T22 | e2e LMS-5a | qa-engineer | `test/e2e/learning-paths.e2e.cjs` | T19, T20, T21 | G5 | Done |
+| T23 | LMS-5b path certificates in same tx | backend-developer (B) | `server/paths.js`, `server/server.js`, `test/path-certificates.test.js` | T19 | G4 | Done |
+| T24 | LMS-5b UI (certificate kinds, path variant) | frontend-developer | `public/app.js`, `public/styles.css` | T20 | G5 | Done |
+| T25 | UX review T24 | ux-designer | `docs/design/sprint-3-ux-review.md` | T24, T21 | G5 | Done |
+| T26 | e2e LMS-5b | qa-engineer | `test/e2e/path-certificates.e2e.cjs` | T23, T24, T25 | G6 | Done |
+| T27 | README API sections | backend-developer (A) | `README.md` | T23 (and T4 if LMS-19) | G5 | Done |
+| T28 | Tech-lead code review (per story, frozen snapshot) | tech-lead | `docs/scrum/sprints/sprint-3-review-tech.md` | per story, see tasks file | G1 to G6 | Done (snapshot `6c38fc3`: 0 Blocker, 0 Major, 3 Minor; m2 fixed afterwards by Q1/Q2) |
+| T29 | CHANGELOG and ops runbook | devops-engineer | `CHANGELOG.md`, `docs/ops/runbook.md` | T27 | G6 | Done (CHANGELOG 1.3.0, runbook upgrade notes; final pass after Q1 to Q3 recorded at close, see Evidence) |
+| A1 | LMS-42: same-origin demo clips, seed with no third-party host, network guard in the e2e harness | backend-developer, qa-engineer | `server/db.js`, demo clip files, `test/seed-hosts.test.js`, `test/e2e/no-external-hosts.e2e.cjs`, `test/e2e/helpers.cjs` | PO decision 2026-12-22 | mid-sprint | Done |
+| A2 | BUG-6: validate quiz `answers` (400, attempt stays open) | backend-developer | `server/server.js`, `test/quiz-draw.test.js` | T13 (folded in) | mid-sprint | Done |
+| A3 | Q1: quiz-settings validation (`pass_mark`, `max_attempts`, `time_limit_min`) plus legacy-row clean-up migration (from tech review m2) | backend-developer | `server/server.js`, `server/db.js`, `test/quiz-settings.test.js` (new, 7 tests) | T28 finding m2 | mid-sprint | Done |
+| A4 | Q2: frontend escaping audit of 22 interpolations; fixes for the PDF iframe `javascript:` URL and thumbnail CSS `url()` breakout; permanent `test/e2e/xss-sinks.e2e.cjs` | frontend-developer, qa-engineer | `public/app.js`, `test/e2e/xss-sinks.e2e.cjs` (new) | T28 finding m2 | mid-sprint | Done |
+| A5 | Q3: server-side URL validation (video, attachment, thumbnail: http(s) or a path starting with `/`) | backend-developer | `server/server.js`, `test/url-validation.test.js` (new, 10 tests) | A4 findings | mid-sprint | Done |
+| A6 | BUG-7 fix: editor probe skips URLs that `safeUrl()` rejects | frontend-developer | `public/app.js` | A4 | mid-sprint | Done |
+| A7 | T25 minors (certificate back link hidden when signed out, router focus fix, CSS rule) | frontend-developer | `public/app.js`, `public/styles.css` | T25 | mid-sprint | Done |
+| A8 | Sprint 4 groundwork documents (no code, no Google contact): ADR-0006 provider architecture, ADR-0008 token isolation and cookie auth, ADR-0009 security headers, token-isolation spike, compliance risk register (the "B1/B7" groundwork items; these labels are not defined in the repo, mapped by the Scrum Master) | tech-lead | `docs/adr/0006-*`, `0008-*`, `0009-*`, `docs/spikes/token-isolation/`, `docs/compliance/video-embedding-risk-register.md` | stakeholder decisions D1 to D7 | mid-sprint | Done (documents only; gates stay NOT SIGNED OFF) |
+| A9 | DPO review request draft | tech-lead | `docs/compliance/dpo-review-request.md` | A8 | mid-sprint | Done (draft; stakeholder designates the owner and sends it) |
+| A10 | Write QA verdicts into the repo (the PO could not find them in round 1) | qa-engineer | `docs/qa/sprint-3-verdicts.md`, `docs/qa/bugs.md` | PO note | mid-sprint | Done |
 
 ### PO acceptance rows (each as soon as the story passes QA)
 | Story | Pts | After | Status |
 |---|---|---|---|
-| LMS-18, LMS-17, LMS-25 | 3 | T7 | To do |
-| LMS-19 (stretch) | 1 | T4, T5b, T7 stretch part | To do (only if not cut) |
-| LMS-22 | 1 | T10 | To do |
-| LMS-6 | 5 | T16 | To do |
-| LMS-5a | 8 | T22 | To do |
-| LMS-5b | 3 | T26 | To do |
+| LMS-18, LMS-17, LMS-25 | 3 | T7 | Accepted (round 1) |
+| LMS-19 (stretch) | 1 | T4, T5b, T7 stretch part | Accepted (round 1) |
+| LMS-22 | 1 | T10 | Accepted (round 2) |
+| LMS-42 (brought forward) | 2 | A1 | Accepted (round 2) |
+| LMS-6 | 5 | T16 | Accepted (round 3) |
+| LMS-5a | 8 | T22 | Accepted (round 3) |
+| LMS-5b | 3 | T26 | Accepted (round 3) |
 
 ## Parallel groups and gates
 | Group | Runs in parallel | Gate |
@@ -129,13 +145,39 @@ Later serial chains: `server.js` T1 → T2 → T3 → T4 → T13 → T19 → T23
 ## Mid-sprint instructions sent (dispatch log)
 | When | Task | Agent | Header matched board? |
 |---|---|---|---|
-| Day 1 | T0, T1, T11, T12, T5 started | qa-engineer, backend A, backend B, frontend | to be confirmed by orchestrator at first stand-up |
+| Day 1 | T0, T1, T11, T12, T5 started | qa-engineer, backend A, backend B, frontend | Not confirmed at the time (the board was not re-run mid-sprint); no wrong-agent instruction was reported |
+| Day 1, mid-sprint | A1 to A10 (LMS-42, BUG-6, Q1 to Q3, BUG-7, T25 minors, Sprint 4 groundwork, DPO draft, verdicts file) | various | Rows were created at close from the commits and the backlog; they were not on the board when dispatched. This is a process gap (see retro) |
 
 ## Scope changes
-None.
+| # | Change | Decided by | Points | Effect |
+|---|---|---|---|---|
+| SC1 | LMS-25 AC5 (`manager_id` check) declined, split to LMS-38 (Could) | PO, before the sprint | LMS-25 stays 1 | Committed total 20 |
+| SC2 | LMS-19 made the stretch, outside the 20 | PO, before the sprint | 1 (stretch) | Delivered |
+| SC3 | LMS-42 (self-hosted demo videos) brought forward from Sprint 4 Track P | PO with stakeholder approval (follows D3/D7: no Google contact in the demo) | 2, reported separately | Removed from Sprint 4 Track P (13 points left) |
+| SC4 | BUG-6 folded into LMS-6 | PO | about 0.5, absorbed | LMS-6 stays 5 |
+| SC5 | Q1 quiz-settings validation and legacy-row clean-up (from tech review m2) | PO and tech lead | about 2, unplanned | Absorbed |
+| SC6 | Q2 XSS-sink audit: 22 interpolations, 2 real pre-existing holes (PDF iframe `javascript:` URL, thumbnail CSS `url()` breakout), permanent e2e | PO and tech lead | about 3, unplanned | Absorbed |
+| SC7 | Q3 server URL validation (BUG-7 follow-up, `test/url-validation.test.js`) | PO and tech lead | about 2, unplanned | Absorbed |
+| SC8 | Sprint 4 groundwork documents and DPO draft (ADR-0008, ADR-0009, ADR-0006 update, spike, risk register) | stakeholder decisions D1 to D7 (2026-12-22) | 0 (documents) | None on Sprint 3 scope |
+Total unplanned security hardening (SC5 to SC7) about 7 to 7.5 points, not counted in velocity. Real effort about 30 points against capacity 20. The cut order was never needed.
 
 ## Interruptions log (which task each agent was on when stopped)
-None.
+| When | What happened | Where each agent was | Handling |
+|---|---|---|---|
+| Stop 1, around T20 (LMS-5a UI) | Usage limit | Agents in flight on the G3/G4 work (LMS-6 UI and the LMS-5a build chain) were interrupted. The exact per-agent task was not recorded on the board at the time (this log was empty until close) | Agents resumed from saved work and WIP commits (`6b9428b`, `67fe874`); no work was lost |
+| Stop 2, near the end | Usage limit | Agents in the final QA, hardening and documentation pass | Resumed from saved work; the final verdicts and CHANGELOG pass completed afterwards |
+Both stops lasted far less than Sprint 2's 19 days: the sprint closed on the day it started.
+
+## Incidents
+| # | Incident | Impact | Handling |
+|---|---|---|---|
+| I1 | Two usage-limit stops (see above) | Delay only | Resumed from saved work |
+| I2 | A "flake" that was a wrong test: QA found the first-word name rule (the test assumed a name format the app does not use) | Lost time chasing non-determinism | QA corrected the test; the product code was right |
+| I3 | Orphaned servers found twice, both from agents starting a server with a bare `&` in scratch scripts | Stray `server/server.js` processes | Identified by DB path and parent PID, then killed; BUG-5's harness watchdog does not cover scripts that bypass the harness |
+| I4 | An e2e "unaccounted test": the orchestrator's re-run showed a test that was neither pass nor fail | Looked like a missing result | It was a deliberate TODO (BUG-7), found by the orchestrator's re-run; now the TODO reports ok |
+| I5 | The PO could not find QA verdicts in the repo (round 1 rested on the orchestrator's report) | Acceptance evidence was second-hand | QA wrote `docs/qa/sprint-3-verdicts.md`; later rounds cite it |
+| I6 | The board stayed at Day 1 until close (no stand-up after any group) | Retro item 4 not applied | Refreshed at close; see Sprint 2 retro check |
+| I7 | The tech review found stored-XSS and validation gaps already in the product (m2) | Q1 to Q3 added, about 7 to 7.5 points | Fixed in sprint, with tests |
 
 ## Stand-up log
 ### Stand-up 1: day 1, 2026-12-22 (sprint start)
@@ -145,25 +187,108 @@ None.
 | T1 | In progress (backend A); T2, T3 queued behind it, T4 stretch |
 | T11, T12 | In progress (backend B) |
 | T5 | In progress (frontend); T5b stretch |
-| All other tasks (T6 to T10, T13 to T29), G0 CI item | To do. G0 CI item waits on the stakeholder opening the Sprint 2 PR |
-- **Done:** none. **Blocked:** none (G0 CI conditions waiting on the stakeholder, not on the team).
-- **Risks today:** see Risks 1, 6 and 8. File overlap in G1 checked, no overlaps. No stray `server/server.js` process at start (checked).
-- **Next checkpoint:** stand-up at the end of G1 (stretch call on LMS-19), orchestrator re-runs `npm test` x3 and `npm run e2e` first.
+| All other tasks | To do |
+- **Done:** none. **Blocked:** none. No stray `server/server.js` at start.
 
-## Sprint 2 retro action items (status at sprint start)
-| # | Action | Status |
-|---|---|---|
-| 1 | CI conditions, PR-event runs, burn 5 pts | Open, waits on the stakeholder's Sprint 2 PR (G0) |
-| 2 | Close PR #1, delete `ci-failure-check` | Open, stakeholder |
-| 3 | Sprint 2 docs leftovers (review m2 status; ADR-0004 LMS-20 note) | Open, tech-lead. Not checked by the Scrum Master yet |
-| 4 to 10 | Process rules | Applied as board rules above |
-| 11 | Planning inputs | Done: stakeholder decisions of 2026-12-22 recorded above |
+### Closing stand-up: 2026-12-22 (written at close, replaces the missing mid-sprint stand-ups)
+- **Done:** T0 to T29 and A1 to A10. The stretch (T4, T5b) shipped. The PO accepted in three rounds (see Review). Tech review `6c38fc3`: 0 Blocker, 0 Major; UX reviews T6, T9, T15, T21, T25: 0 Blocker, 0 Major at close.
+- **In progress / open:** G0 (Sprint 2 CI conditions, stakeholder). The Sprint 3 PR and its CI run. The devops final `CHANGELOG.md` and README pass for Q1 to Q3 and the LMS-42 runbook SQL (the CHANGELOG 1.3.0 text still quotes the 295/117 counts at the snapshot and shows LMS-6, 5a, 5b as "pending final review").
+- **Blocked:** nothing for the team. Stakeholder decisions: D8 (LMS-47), designate the data-protection owner, send the DPO request, and the gates G1 to G10 stay NOT SIGNED OFF.
+- **Checks:** `pgrep -af server/server.js` returned no process at close; `npm test` re-run by the Scrum Master: 312/312.
+
+## Sprint 2 retro action items: status at close (with evidence)
+| # | Action | Status | Evidence |
+|---|---|---|---|
+| 1 | CI conditions, PR-event runs, burn 5 pts | **Open (stakeholder)** | `CHANGELOG.md` and `docs/adr/0004-*` still say PR runs are pending; no PR-event run is recorded. Branch-push runs 50821235870 and 50822549512 prove `npm ci` and a cache miss then hit only |
+| 2 | Close PR #1, delete `ci-failure-check` | **Open (stakeholder)** | Branch `ci-failure-check` and PR #1 cannot be removed from this environment |
+| 3 | Sprint 2 doc leftovers | **Done** | `sprint-2-review-tech.md` m2 now "Deferred, tracked as LMS-18" and LMS-18 is accepted; ADR-0004 lines 3, 10, 51, 52 state that LMS-20 and LMS-16 closed the burst and duration flaws |
+| 4 | Stand-up after every group and after any resume | **Not applied** | This file had only the Day-1 stand-up until close; two usage-limit stops passed with no stand-up. Carried into Sprint 4 as a harder rule |
+| 5 | PO accepts each story as it passes QA | **Applied** | Three acceptance rounds in `docs/scrum/backlog.md` (round 1 after T7, round 2 after T10, round 3 after T26) |
+| 6 | Verify relay messages in the artefact | **Partly** | The PO's check found the QA verdicts were not in the repo (I5); fixed by `docs/qa/sprint-3-verdicts.md`. No other lost relay was reported |
+| 7 | Orchestrator re-runs `npm test` x3 and e2e before trusting "green" | **Applied** | The re-runs found the deliberate TODO test (I4); counts 293, 295, 312 each run three times; Scrum Master re-run 312/312 |
+| 8 | Mutation checks only in scratchpad copies | **Applied** | Verdicts record mutation checks for LMS-22, 5a, 5b, LMS-42 and the xss test; the tech review used `git archive` into the scratchpad |
+| 9 | UX review per UI task as it lands | **Applied** | T6, T9, T15, T21, T25 in `docs/design/sprint-3-ux-review.md`; Major M1 (T9) and M2/M3 (T15) were found and fixed before acceptance |
+| 10 | Re-estimate on mid-sprint bugs; record interruptions | **Partly** | PO re-estimates are in the backlog (LMS-5a 5 to 8, LMS-25 AC5 split, BUG-6 0.5) but this board's Scope changes and Interruptions logs were empty until close |
+| 11 | Planning inputs | **Done** | Stakeholder decisions of 2026-12-22 recorded above |
 
 ## Review
-(to be filled at sprint review: each story with status and PO verdict, plus the demo script of exact clicks or commands)
+**Date:** 2026-12-22 · **Branch:** `sprint-3` · **PO acceptance:** `docs/scrum/backlog.md` (rounds 1 to 3). QA: `docs/qa/sprint-3-verdicts.md`. Tech: `docs/scrum/sprints/sprint-3-review-tech.md`. UX: `docs/design/sprint-3-ux-review.md`.
+
+| Story | Pts | Verdict | Note |
+|---|---|---|---|
+| LMS-18 | 1 | Accepted | Reset links cancelled in the same transaction as the password change |
+| LMS-17 | 1 | Accepted | Minimum 6 UTF-16 code units on `POST /api/users` |
+| LMS-25 | 1 | Accepted | Role allow-list on POST and PUT; `manager_id` split to LMS-38 |
+| LMS-22 | 1 | Accepted | Staff route guard added after UX M1 |
+| LMS-6 | 5 | Accepted | After UX M2 (labels) and M3 (colour-only answer review) were fixed and verified |
+| LMS-5a | 8 | Accepted | 404 for an unassigned path, per ADR-0007 |
+| LMS-5b | 3 | Accepted | Path certificate `P` + 12 hex, issued in the completing transaction |
+| LMS-19 (stretch) | 1 | Accepted | Accepted deviation: the register form blocks only whitespace-only passwords inline |
+| LMS-42 (brought forward) | 2 | Accepted | AC5 needs the sprint PR's `docker` job |
+| BUG-6 | 0 | Closed | Folded into LMS-6 |
+| BUG-7 | 0 | Fixed | TODO test now reports ok |
+
+**Velocity:** committed 20, accepted 20. With the stretch, planned scope 21 (compare with Sprint 1: 18, Sprint 2: 19, with 5 conditional). LMS-42 (2) is separate. Unplanned hardening about 7 to 7.5 points is not counted. Capacity for Sprint 4: 20 to 21, not 30.
+
+### Evidence
+| Check | Result |
+|---|---|
+| `npm test` | 312/312. Orchestrator ran it three times; the Scrum Master re-ran it at close: `# tests 312 # pass 312 # fail 0` |
+| `npm run e2e` | As of the last QA run: 125/125 twice, then 129 tests with 128 pass, 0 fail and 1 TODO (BUG-7); after the BUG-7 fix QA records the TODO as ok. The Scrum Master did not re-run e2e at close; the orchestrator's final count is the one that counts |
+| Tech review (snapshot `6c38fc3`) | 0 Blocker, 0 Major, 3 Minor (m1 accepted, m2 fixed by Q1/Q2, m3 accepted), 5 Info. `npm test` 295 x5 and e2e 104 x2 on the snapshot |
+| UX reviews | 0 Blocker, 0 Major at close (T9 M1 and T15 M2, M3 fixed and verified in T25) |
+| Baseline | Baseline unit tests (LMS-7/8/9/10/11/16/20, `enrollments`) unedited since Sprint 2; the only edited e2e files follow from LMS-42 |
+| Dependencies | `package.json`, lockfile, `.github`, `Dockerfile` unchanged: zero runtime dependencies |
+| Stray processes | none at close |
+| Uncommitted at close | `public/app.js`, `server/db.js`, `server/server.js` (Q1 to Q3, BUG-7), new `test/quiz-settings.test.js`, `test/url-validation.test.js`, new e2e files, and docs. These are not in the `6c38fc3` snapshot the tech lead reviewed; the tech lead must re-review the delta before the PR |
+| Open before the PR | Sprint 3 PR and CI run (all 4 jobs, `docker` for LMS-42 AC5); Sprint 2 CI conditions (G0); the CHANGELOG/README final pass for Q1 to Q3 |
+
+### Stakeholder decisions log
+| Date | Decision |
+|---|---|
+| 2026-12-22 | Sprint 3 proceeds as planned (account security, LMS-22, LMS-6, LMS-5a/5b). YouTube and Vimeo are not a dependency |
+| 2026-12-22 | D1: approve bulk video-link import, defer the YouTube Data API |
+| 2026-12-22 | D2: a formal review by the designated data-protection owner before any external embed goes live |
+| 2026-12-22 | D3: consent-controlled embed, no Google request before consent |
+| 2026-12-22 | D4: a passed assessment is required for courses containing third-party video |
+| 2026-12-22 | D5: investigate HttpOnly, Secure, SameSite cookies |
+| 2026-12-22 | D6: approve security headers and security testing |
+| 2026-12-22 | D7: no Google-contacting code until all relevant gates are signed |
+| 2026-12-22 | Bundle self-hosted demo videos approved (LMS-42) |
+| Pending | **D8** (LMS-47): block, keep allowing, or allow-list staff-pasted external video/image URLs |
+| Pending | Designate the data-protection owner and the gate sign-off owner; send `docs/compliance/dpo-review-request.md`; open the Sprint 2 and Sprint 3 PRs; close PR #1 |
+
+### Demo script for the stakeholder
+Setup (throwaway database; nothing persists in the repo):
+```
+cd /home/user/learning-hub && git checkout sprint-3
+LMS_DB=/tmp/s3demo.db PORT=3999 npm start      # leave running; open http://localhost:3999
+```
+Accounts: `admin@lms.local` / `admin123`, `manager@lms.local` / `manager123`, `learner@lms.local` / `learner123`, Lina `lina@lms.local` / `learner123` (reports to the manager). Press Ctrl-C to stop the server when done.
+
+1. **Question bank (LMS-6).** Sign in as admin. Course builder > "Effective Communication" > its quiz. Add questions until the pool has at least 6 (use "Add question"; each field has a label: Question, Type, Points, Explanation, and the options group). Set **Questions per attempt** to `4` and Save (the hint follows the number; 0 means all; 7 shows an inline error). Sign out, sign in as `learner@lms.local`, open the quiz: the intro shows "4 Questions per attempt", the attempt shows "Question 1 of 4". **Reload mid-attempt:** the page offers **Resume assessment** with the time left and the same questions in the same order; no attempt is used. Submit: the review lists only the drawn questions, with Correct/Incorrect in words.
+2. **Learning path with keyboard-only reordering (LMS-5a).** As admin: Learning paths > New path. Title "Onboarding". Use "Add a course" with the keyboard (Tab to the field, Enter) to add two or three published courses. Reorder with Tab to a **Move up** / **Move down** button and Enter or Space; focus stays on the moved item and the status line announces it. Create. The page heading takes focus.
+3. **Assign through the manager.** Sign in as `manager@lms.local` > Learning paths > Team paths (or the path page) > assign "Onboarding" to Lina Lee only (outsiders are not offered). Past due dates are accepted and shown as overdue.
+4. **Path certificate (LMS-5b).** Sign in as `lina@lms.local` > My paths: complete every course in the path (text lessons by "Mark as complete"; videos by watching to 90%; quizzes by passing). The path card shows "Completed" and "Certificate ready". Open Certificates: the path certificate is listed first with the "Learning path" badge. Copy the code (starts with `P`).
+5. **Public verify, signed out, lower-case code.** Sign out. Open `http://localhost:3999/#/certificate/<code in lower case>`: the certificate shows the name, the path title and the list of courses, with no sign-in. A wrong code shows "Certificate not found".
+6. **"No length set" badge and Set length (LMS-22).** Make a legacy lesson: stop the server, run `node -e "new (require('node:sqlite').DatabaseSync)('/tmp/s3demo.db').exec('UPDATE lessons SET duration_sec=0 WHERE id=2')"`, restart. As admin open the course builder for "Workplace Safety Essentials": the badge **No length set**, the summary alert and the **Set length** button appear; press **Set length**, type `0:16`, Save: the badge disappears with no page reload. A learner or manager who types `#/admin/courses` is sent to the dashboard with "You don't have access to that page."
+7. **Admin password change signs the user out and cancels a reset link (LMS-18).** As admin, People (Users) > Leo's row > **Create reset link** (copy the link). In a second browser, sign in as Leo. As admin edit Leo, type a new password: the form warns that Leo will be signed out and the button reads "Save and sign out Leo". Save. In Leo's browser the next action returns to the sign-in page; opening the old reset link shows "invalid or has expired"; the new password signs in.
+8. **No request to Google.** Open DevTools > Network (preserve log), reload and play a lesson video: every request is to `localhost:3999` (the demo clips are same-origin files). The automated proof is `node --test --test-concurrency=1 test/e2e/no-external-hosts.e2e.cjs` and the harness guard that fails any unstubbed external host.
+9. **URL validation (Q3) and the PDF `javascript:` fix (Q2).** With the server running, in a second terminal:
+   ```
+   TOKEN=$(curl -s localhost:3999/api/auth/login -H 'content-type: application/json' -d '{"email":"admin@lms.local","password":"admin123"}' | node -pe 'JSON.parse(require("fs").readFileSync(0)).token')
+   curl -s -i -X PUT localhost:3999/api/lessons/2 -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{"video_url":"javascript:alert(1)"}' | head -1; echo
+   curl -s -X PUT localhost:3999/api/lessons/2 -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{"video_url":"javascript:alert(1)"}'
+   ```
+   Expected: `HTTP/1.1 400` and `{"error":"Video URL must be an http(s) address or a path starting with /"}`. Browser proof that an old stored `javascript:` PDF URL no longer renders: `node --test --test-concurrency=1 test/e2e/xss-sinks.e2e.cjs` (it writes hostile legacy rows straight into a temp DB and asserts no iframe with that URL, no script run, and a closed thumbnail `url()`). Unit proof: `node --test test/url-validation.test.js` (10 tests).
 
 ## Burndown
-Committed points not yet accepted by the PO. Stretch LMS-19 is tracked separately and not counted in the 20.
-| Day | Date | Remaining (of 20) | Stretch (LMS-19) | Note |
+Points burn at PO acceptance. All three rounds happened on 2026-12-22 (retro item 5 applied, but the sprint ran one calendar day, so the line is coarse).
+| Step | Round | Remaining (of 20) | Stretch / extra | Note |
 |---|---|---|---|---|
-| 1 | 2026-12-22 | 20 | 1 (not started) | Sprint start, 0 accepted |
+| Start | 2026-12-22 | 20 | LMS-19 1 not started | Sprint start, 0 accepted |
+| After T7 | PO round 1 | 17 | LMS-19 accepted | LMS-18, 17, 25 accepted (3 pts) |
+| After T10 and A1 | PO round 2 | 16 | LMS-42 (2) accepted, separate | LMS-22 accepted (1 pt) |
+| After T16 | PO round 3 | 11 | | LMS-6 accepted (5 pts) |
+| After T22 and T26 | PO round 3 | 0 | | LMS-5a (8) and LMS-5b (3) accepted |
+Final: 20 of 20 committed, +1 stretch, +2 brought forward. Unplanned hardening (about 7 to 7.5 pts) is absorbed and not on this line.

@@ -8,13 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.3.0] - 2026-12-22 (Sprint 3)
 
 Sprint 3 (features and account security) on branch `sprint-3`. Test counts at the snapshot: `npm test` 295 and `npm run e2e` 117 passing.
-Product Owner acceptance (backlog, round 2, 2026-12-22): **accepted:** LMS-22 and LMS-42, **BUG-6 closed**. LMS-18, 17, 25 and 19 have QA verdict "Ready for PO acceptance". **LMS-6, LMS-5a and LMS-5b were not yet accepted by the Product Owner when these notes were written** (LMS-6: QA says Ready, but the PO's condition is that UX Majors M2 and M3 are verified fixed; LMS-5a and LMS-5b: QA verdicts still waiting for the path e2e specs): they are listed below as **accepted pending final review**, and this section must be corrected if the Product Owner rejects any of them.
+Product Owner acceptance (2026-12-22): **all Sprint 3 stories are accepted:** LMS-18, LMS-17, LMS-25, LMS-19, LMS-22, LMS-6, LMS-5a and LMS-5b, plus LMS-42 (brought forward). **BUG-6 is closed.**
 
 ### Added
-- **Learning paths** (LMS-5a, accepted pending final review; [ADR-0007](docs/adr/0007-learning-paths.md)): admins and instructors build ordered paths of published courses; staff and managers (own team only) assign them with an optional due date. Progress is computed on read. `GET/POST /api/paths`, `GET/PUT/DELETE /api/paths/:id`, `POST /api/paths/:id/assign`, `GET /api/paths/:id/assignments`; four new tables (`paths`, `path_courses`, `path_assignments`, `path_certificates`). A learner sees only assigned paths (others are 404).
+- **Learning paths** (LMS-5a; [ADR-0007](docs/adr/0007-learning-paths.md)): admins and instructors build ordered paths of published courses; staff and managers (own team only) assign them with an optional due date. Progress is computed on read. `GET/POST /api/paths`, `GET/PUT/DELETE /api/paths/:id`, `POST /api/paths/:id/assign`, `GET /api/paths/:id/assignments`; four new tables (`paths`, `path_courses`, `path_assignments`, `path_certificates`). A learner sees only assigned paths (others are 404).
   - **Due-date rule (PO-accepted A6):** a path assigned without a `due_date` keeps existing course due dates; with one, it sets it on every published course. `POST /api/enrollments` is unchanged and still clears the date when none is sent.
-- **Path certificates** (LMS-5b, accepted pending final review): code `P` + 12 hex characters, issued once per learner and path in the same transaction as the completing change, with a snapshot of the path title and courses. `GET /api/certificates` items now carry `kind` (`path` or `course`), and `GET /api/certificates/verify/:code` resolves both kinds, case-insensitively. Deleting a user deletes their path certificates (as for course certificates; those codes stop verifying).
-- **Question bank** (LMS-6, accepted pending final review): `quizzes.draw_count` ("Questions per attempt", 0 = all) and `quiz_attempts.question_ids`. The draw is stored when the attempt starts, so resuming shows the same questions; only drawn questions are graded and reviewed. `GET /api/quizzes/:id` adds `draw_count`, `questions_per_attempt` and `open_attempt`.
+- **Path certificates** (LMS-5b): code `P` + 12 hex characters, issued once per learner and path in the same transaction as the completing change, with a snapshot of the path title and courses. `GET /api/certificates` items now carry `kind` (`path` or `course`), and `GET /api/certificates/verify/:code` resolves both kinds, case-insensitively. Deleting a user deletes their path certificates (as for course certificates; those codes stop verifying).
+- **Question bank** (LMS-6): `quizzes.draw_count` ("Questions per attempt", 0 = all) and `quiz_attempts.question_ids`. The draw is stored when the attempt starts, so resuming shows the same questions; only drawn questions are graded and reviewed. `GET /api/quizzes/:id` adds `draw_count`, `questions_per_attempt` and `open_attempt`.
 - **"No length set" badge** (LMS-22, accepted): the course builder marks video lessons without a duration, with a **Set length** button and a summary.
 - **New 400 messages:** `Role must be learner, instructor, manager or admin` (LMS-25), `Questions per attempt must be between 1 and N (or 0 for all)`, `Answers must be lists of option numbers` (BUG-6), and the path messages listed in the README.
 - **Tests:** `npm test` 191 to 295 (new files `user-validation`, `reset-links`, `quiz-draw`, `quiz-draw.unit`, `seed-hosts`, `paths`, `path-certificates`); `npm run e2e` 62 to 117 (new `account-security`, `no-length-badge`, `question-bank`, `learning-paths`, `no-external-hosts`). The e2e harness now fails any test that reaches an unstubbed non-local host.
@@ -26,23 +26,35 @@ Product Owner acceptance (backlog, round 2, 2026-12-22): **accepted:** LMS-22 an
 - **The demo seed is self-hosted** (LMS-42, accepted): four clips in `public/demo/` replace the Google sample videos, so a fresh database makes no third-party request.
 - README and runbook: sections for the new routes, `docs/ops/runbook.md` section 11b.
 
+- **Server-side validation of quiz settings and URLs** (Sprint 3 review): `POST /api/modules/:id/quizzes` and `PUT /api/quizzes/:id` now validate every setting, and lesson and course routes validate URLs. Exact 400 messages are in the README; nothing is saved on a 400.
+
 ### Fixed
 - **BUG-6:** `POST /api/attempts/:id/submit` returned 500 when an answer was not a list of integers; it returns 400 and keeps the attempt open.
 
 ### Security
 - **LMS-18:** an old reset link can no longer undo an admin-set password.
-- **LMS-17, LMS-19, LMS-25:** no weak, whitespace-only or non-string passwords and no arbitrary role strings reach the database through the user routes.
+- **LMS-17, LMS-19, LMS-25:** no weak, whitespace-only or non-string passwords and no arbitrary role strings reach the database through the user routes. Register and reset now reject non-string passwords.
 - **LMS-42:** the seeded demo no longer sends learners' IP addresses and browser details to a third party.
+- **Review-driven hardening (stored XSS and URL handling):**
+  - A **stored-XSS path through the quiz `pass_mark` field** is closed: the server validates every quiz setting (`Pass mark must be a whole number from 0 to 100`, `Max attempts must be a whole number from 0 to 1000`, `Time limit must be a whole number of minutes from 0 to 1440`, `Shuffle must be true or false`, plus title and description limits), and the page escapes the values it renders.
+  - **Two real holes that predate Sprint 3 are closed:** a PDF lesson whose attachment URL was `javascript:` was rendered into an iframe, and a crafted course thumbnail URL could break out of CSS `url()`.
+  - **22 unescaped interpolations** in the frontend now go through `esc()`.
+  - **Server-side URL validation** on lesson and course routes: `Video URL must be an http(s) address or a path starting with /`, and the same for `Attachment URL` and `Thumbnail URL`. Other schemes (`javascript:`, `data:`, `vbscript:`, `blob:`, `file:`), credentials in the URL, whitespace, quotes, angle brackets, backticks and more than 2048 characters are refused. **External http(s) hosts are still allowed**; whether to restrict them is stakeholder decision LMS-47 (pending).
 
 ### Upgrade notes
 - Migrations are automatic and additive; take a backup first.
+- **Startup resets invalid stored quiz settings.** `server/db.js` runs three `UPDATE`s on every start: a quiz whose `pass_mark` is not an integer from 0 to 100 gets 70, `max_attempts` not an integer from 0 to 1000 gets 3, and `time_limit_min` not an integer from 0 to 1440 gets 0. Only invalid rows change, valid ones are never touched, and it is idempotent. Runbook section 11c shows how to preview the rows first.
+- **Legacy rows with bad URLs are left alone** (the server only validates writes). The UI no longer renders an unsafe stored URL, so such a lesson shows no video or attachment until staff replace the URL.
+- `POST /api/auth/register` and `POST /api/auth/reset` now reject non-string passwords with 400.
 - **Existing databases still point at the Google demo videos.** Run the idempotent `UPDATE` in [runbook section 11b](docs/ops/runbook.md#demo-videos-moved-to-public-demo-lms-42), then the query that lists remaining external media URLs.
 - Backup and restore are unchanged and include the new tables.
 
 ### Known issues and not delivered
 - **Sprint 2 CI evidence is still pending:** the pull-request runs that confirm LMS-12 (Dependabot), LMS-14 (Playwright retry) and LMS-15 (action versions) have not been seen yet; the stakeholder opens the Sprint 2 PR.
 - **Sprint 4 groundwork is design only; nothing is implemented:** [ADR-0006](docs/adr/0006-video-provider-architecture.md) (video providers), [ADR-0008](docs/adr/0008-token-isolation-and-cookie-auth.md) (cookie auth) and [ADR-0009](docs/adr/0009-security-headers.md) (security headers) are Proposed (ADR-0006 partially accepted, with no Google-contacting code until the compliance gates are signed off). Auth tokens still live in `localStorage` and the server sends no security headers.
+- **BUG-7 (Minor, the lesson editor probed an unsafe legacy video URL for its length) is fixed** in the frontend; no script ever ran, so it was defence in depth.
 - YouTube and Vimeo lessons (LMS-4) are not built.
+- External video, attachment and thumbnail hosts are still allowed (LMS-47, decision pending).
 - Passwords have no upper length bound (LMS-46, planned for Sprint 4).
 
 ## [1.2.0] - 2026-12-21 (Sprint 2)

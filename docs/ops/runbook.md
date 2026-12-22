@@ -400,3 +400,32 @@ An empty table means every media URL is same-origin (`/demo/...` or `/uploads/..
 ### Existing admin sessions and reset links
 Nothing to do. From 1.3.0 an admin password change cancels that user's unused reset links; links issued earlier stay
 valid until used or expired (24 h) unless the password is changed again.
+
+## 11c. What the 1.3.0 startup does to existing data
+
+On every start 1.3.0 runs three idempotent `UPDATE`s in `server/db.js` that reset **invalid** quiz settings to the column
+defaults: `pass_mark` that is not an integer from 0 to 100 becomes 70, `max_attempts` not an integer from 0 to 1000
+becomes 3, and `time_limit_min` not an integer from 0 to 1440 becomes 0. Valid rows are never touched, and nothing else
+is rewritten: legacy lesson, attachment and course thumbnail URLs with bad schemes are **left as they are** (the UI
+refuses to render them; replace them in the editor, and find external ones with the query in section 11b).
+Take a backup first (section 5). To preview the affected rows before upgrading, run (read-only):
+
+```js
+const { DatabaseSync } = require('node:sqlite');
+const db = new DatabaseSync(process.env.LMS_DB);
+db.exec('PRAGMA busy_timeout = 5000');
+console.table(db.prepare(`
+  SELECT q.id AS quiz_id, q.title, m.course_id, q.pass_mark, q.max_attempts, q.time_limit_min,
+         CASE WHEN typeof(q.pass_mark) <> 'integer' OR q.pass_mark NOT BETWEEN 0 AND 100 THEN 70 END AS pass_mark_becomes,
+         CASE WHEN typeof(q.max_attempts) <> 'integer' OR q.max_attempts NOT BETWEEN 0 AND 1000 THEN 3 END AS max_attempts_becomes,
+         CASE WHEN typeof(q.time_limit_min) <> 'integer' OR q.time_limit_min NOT BETWEEN 0 AND 1440 THEN 0 END AS time_limit_becomes
+  FROM quizzes q JOIN modules m ON m.id = q.module_id
+  WHERE typeof(q.pass_mark) <> 'integer' OR q.pass_mark NOT BETWEEN 0 AND 100
+     OR typeof(q.max_attempts) <> 'integer' OR q.max_attempts NOT BETWEEN 0 AND 1000
+     OR typeof(q.time_limit_min) <> 'integer' OR q.time_limit_min NOT BETWEEN 0 AND 1440
+  ORDER BY q.id`).all());
+```
+
+An empty table means nothing will change. The `*_becomes` columns show the new value (blank = unchanged). If a row
+should keep a special value, fix it to a valid one before upgrading. Rolling back to 1.2.0 does not restore the old
+values; restore the pre-upgrade backup for that (section 7).

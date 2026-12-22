@@ -90,3 +90,64 @@
 | 9 | **UX review per UI task as it lands**, including late additions such as the LMS-16 UI; ux-designer reviews before QA e2e is finalised. | ux-designer | Sprint 3 |
 | 10 | **Plan for interruption:** commit WIP often (kept), note in the board which task each agent was on when a limit stops it, and re-estimate when mid-sprint bugs are added (LMS-16 3 → about 5). | scrum-master, tech-lead | Sprint 3 |
 | 11 | **Sprint 3 planning inputs:** the stakeholder answers the four ADR-0004 questions (privacy and third-party scripts, terms and Vimeo-first, duration source of truth, vendor-side failures) and the PO list of 5 decisions the stakeholder may overrule; then LMS-4a/4b can move to Ready. | stakeholder, product-owner | Sprint 3 planning |
+
+## Sprint 3: iteration 3 (2026-12-22)
+**Outcome:** **20 of 20 committed points accepted** (LMS-18, 17, 25, 22, 6, 5a, 5b) plus the stretch LMS-19 (1): planned scope **21**. LMS-42 (2) was brought forward from Sprint 4 and is reported separately. About 7 to 7.5 points of unplanned security hardening (Q1 quiz-settings validation, Q2 XSS-sink audit, Q3 server URL validation) were absorbed, so the real effort was about 30 points against a capacity of 20. `npm test` 312/312 (x3); `npm run e2e` about 129 tests at the last QA run. Tech review (snapshot `6c38fc3`) 0 Blocker / 0 Major; UX 0 Blocker / 0 Major. Details: `docs/scrum/sprints/sprint-3.md`.
+
+### Sprint 2 action items: status (evidence in `sprint-3.md`)
+| # | Action item | Status |
+|---|---|---|
+| 1 | CI conditions on the PR run, burn 5 pts | **Open, stakeholder.** No PR-event run exists; branch-push runs prove `npm ci` and a cache miss then hit only. |
+| 2 | Close PR #1, delete `ci-failure-check` | **Open, stakeholder** (the environment cannot do it). |
+| 3 | Sprint 2 doc leftovers | **Done.** Review m2 is recorded as LMS-18 (accepted this sprint); ADR-0004 states that LMS-20 and LMS-16 closed the burst and duration flaws. |
+| 4 | Stand-up after every group and after any resume | **Not applied.** The board stayed at the Day-1 stand-up until close, through two usage-limit stops. |
+| 5 | PO accepts each story as it passes QA | **Applied.** Three acceptance rounds; the first came after the account-security stories, not at the end. |
+| 6 | Verify relay messages in the artefact | **Partly.** The PO found the QA verdicts were not in the repo; QA wrote `docs/qa/sprint-3-verdicts.md`. |
+| 7 | Orchestrator re-runs `npm test` x3 and e2e before trusting "green" | **Applied.** It found a deliberate TODO test that looked like an unaccounted result. |
+| 8 | Mutation checks only in scratchpad copies | **Applied** (QA and the tech review both used scratchpad copies). |
+| 9 | UX review per UI task as it lands | **Applied.** Majors M1 (T9) and M2/M3 (T15) were found and fixed before acceptance. |
+| 10 | Re-estimate mid-sprint bugs; record interruptions | **Partly.** The PO re-estimated in the backlog, but the board's Scope changes and Interruptions logs were empty until close. |
+| 11 | Sprint 3 planning inputs | **Done.** |
+
+### Went well
+- **All committed scope delivered, with the stretch.** 20 of 20, plus LMS-19; the cut order was never used.
+- **Reviews found real, older defects and the team fixed them in the sprint.** The tech review's m2 became Q1 to Q3: validation gaps and two real stored-XSS holes already in the product (a `javascript:` URL in the PDF iframe and a thumbnail CSS `url()` breakout), now covered by a permanent `test/e2e/xss-sinks.e2e.cjs`.
+- **Evidence was concrete and independent.** QA verdicts with named tests and mutation checks in scratchpad copies; a tech review on a frozen snapshot using probes; the PO read the named tests and counted them.
+- **The orchestrator re-run rule worked** (Sprint 2 item 7): re-runs found the deliberate TODO and kept the counts honest (293, 295, 312).
+- **UX review per task caught Majors early:** a route guard gap (a learner could open the builder by URL), unlabelled Add-question fields and a review that showed the right answer by colour only.
+- **Design before build held.** ADR-0007 and design notes let the LMS-5a/5b chain land without contract churn; the shared enrolment helper was extracted with `test/enrollments.test.js` unedited and green.
+- **Stakeholder decisions D1 to D7 were taken early** and the Sprint 4 groundwork (ADR-0006, 0008, 0009, the token-isolation spike, the risk register and the DPO draft) stayed documents only, with no Google-contacting code.
+
+### To improve
+- **Capacity had no buffer.** 20 committed against 20 meant the review-driven hardening (about 7 to 7.5 points) and LMS-42 (2) came on top. The real effort was about 30. It worked because the committed items finished, not because the plan allowed for it.
+- **`public/app.js` was the serial critical path all sprint.** About 1,780 lines in one file (T5 to T24 plus Q2, BUG-7 and the minors) meant one frontend agent, one writer, and every UX review and e2e task queued behind it.
+- **XSS sinks were found late.** The 22 unescaped or unsafe interpolations were caught by a tech-review minor, not by a check. A static guard against unescaped interpolation would have found them earlier.
+- **The board went stale again.** No stand-up after any group; the Day-1 board was the only one until close. Interruptions, scope changes and the mid-sprint tasks (LMS-42, BUG-6, Q1 to Q3) were not on it. The PO's acceptance log, not the board, was the source of truth.
+- **QA verdicts were not in the repo** until the PO asked (relay and artefact check, item 6).
+- **Orphaned servers, twice.** Both came from agents starting servers with a bare `&` in scratch scripts, outside the harness that has the parent-death watchdog.
+- **A wrong test looked like a flake.** QA found the first-word name rule; the time spent assuming non-determinism was wasted.
+- **The e2e suite grew to about 130 tests** (from 62), run serially at `--test-concurrency=1`. Runtime is now a cost of every re-run.
+- **Two usage-limit stops** interrupted agents. They resumed from saved work, but the board did not record where each agent was.
+- **External CI evidence is still outstanding** for Sprint 2 (and now Sprint 3), because the environment cannot open a PR.
+
+### Action items (for Sprint 4)
+| # | Action | Owner | Due |
+|---|---|---|---|
+| 1 | **Close the CI conditions:** after the stakeholder opens the Sprint 2 PR, record the PR-event run URLs (LMS-15 AC3, LMS-12 AC6, LMS-14 AC6) and the `chromium-nope` red-path run (LMS-14 AC5), burn the 5 points. Same for the Sprint 3 PR: all 4 jobs green, including `docker` for LMS-42 AC5. | devops-engineer (stakeholder opens and merges the PRs) | Sprint 4 start |
+| 2 | **Stakeholder clean-up and decisions:** close PR #1, delete `ci-failure-check`; decide **D8** (LMS-47); designate the data-protection owner and the gate sign-off owner; send `docs/compliance/dpo-review-request.md`. Gates G1 to G10 stay NOT SIGNED OFF, so nothing Google-contacting is built. | stakeholder (scrum-master reminds at planning) | Sprint 4 planning |
+| 3 | **Finish the Sprint 3 docs against the final code:** re-review the uncommitted delta (Q1 to Q3, BUG-7, T25 minors) since snapshot `6c38fc3`, and update `CHANGELOG.md` and the README (the CHANGELOG 1.3.0 text still shows the 295/117 counts and "pending final review" for LMS-6, 5a, 5b; Q1 to Q3 new 400 messages; LMS-42 runbook SQL). | tech-lead (review), devops-engineer (docs) | Before the Sprint 3 PR |
+| 4 | **Add a 25 to 30 percent buffer for review-driven work** when planning: commit about 15 to 16 points of a 20 to 21 point capacity, and name the buffer in the plan. Use 20 to 21 as capacity, never the 30 points this sprint really took. | product-owner, tech-lead | Sprint 4 planning |
+| 5 | **Split `public/app.js` into ES modules** (a refactor story, no behaviour change, proven by the full e2e suite): per-area modules (auth, courses, quizzes, paths, certificates, shared helpers). Estimate and place it in Sprint 4 or 5 so two frontend tasks can run in parallel. | tech-lead (design and estimate), frontend-developer | Sprint 4 or 5 (PO decides at planning) |
+| 6 | **Static CI guard against unescaped interpolation:** a unit test (like the SQL guard in `test/sql-scope.test.js`) that scans `public/*.js` template literals and fails on an interpolation that is not `esc()`, a numeric id, or an allow-listed helper; plus URL sinks only through `safeUrl()` / `cssUrl()`. | tech-lead (rule), qa-engineer (test) | Sprint 4 |
+| 7 | **XSS-sink audit as a Sprint-start task for new UI work:** each UI story's design note lists its new sinks; the frontend runs the audit checklist before UX review. `test/e2e/xss-sinks.e2e.cjs` is extended by each UI story. | tech-lead, frontend-developer | Sprint 4, every UI story |
+| 8 | **Ban bare `&` server starts in scratch scripts:** use the e2e harness (parent-death watchdog) or `trap 'kill $PID' EXIT`. Add to the task rules and to `docs/qa/temp-servers.md`; the Scrum Master checks `pgrep -af server/server.js` at the end of each group. | scrum-master (rule), qa-engineer (doc), all agents | Sprint 4 |
+| 9 | **Keep the board live:** a stand-up after every group and after every resume; the mid-sprint tasks, scope changes and interruptions are written on the board when they happen, not at close. The orchestrator re-runs the Scrum Master at each group end and on every resume. | scrum-master, orchestrator | Sprint 4, every group |
+| 10 | **Write QA verdicts into the repo as each story passes** (`docs/qa/sprint-<N>-verdicts.md`), and have the PO cite them. | qa-engineer, product-owner | Sprint 4 |
+| 11 | **E2E runtime:** measure the suite (about 130 tests, serial), then parallelise by file with separate temp DBs and ports (or shard in CI), keeping the orphan-server watchdog. Report the runtime in each verdict. | qa-engineer, devops-engineer | Sprint 4 |
+| 12 | **Check a "flake" for a wrong test first:** before calling a failure non-deterministic, QA states the rule the test assumes and checks it against the code and spec. Add to the QA checklist. | qa-engineer | Sprint 4 |
+
+### Sprint 4 inputs
+- **Stakeholder decisions D1 to D7 (2026-12-22):** bulk video-link import, no YouTube Data API; a data-protection-owner review before any external embed; consent-controlled embed with no Google request before consent; a passed assessment for courses with third-party video; investigate HttpOnly/Secure/SameSite cookies; approve security headers; no Google-contacting code until all gates are signed.
+- **Open gates:** G1 to G10 are all NOT SIGNED OFF, with no owner designated. Track S (LMS-39 headers and CSP, LMS-40 cookie spike, LMS-32 certificates need an assessment, and LMS-41 only if LMS-40 says go) and Track P (LMS-26, LMS-28/29; LMS-42 is already delivered) are approved in principle; the YouTube player, the Data API and production release stay on hold.
+- **D8 (LMS-47)** pending: block, allow or allow-list staff-pasted external video and image URLs; it shapes the CSP in LMS-39.
+- **Capacity 20 to 21**, with the buffer from action item 4. Sprint 4 should also carry the leftovers: LMS-21, 23, 24, 38, 45, 46, and the `app.js` split if the PO places it there.

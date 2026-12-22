@@ -4,18 +4,25 @@ Owner: qa-engineer · Branch `sprint-3` · Bugs: `docs/qa/bugs.md` · Plans: `do
 
 **How to read this:** a verdict is either **Ready for PO acceptance** or **Not ready**, with the evidence behind it. The PO accepts or rejects; QA does not. Every run below used a temp `LMS_DB` (in-process server, or the e2e harness with the parent-death watchdog), never the repo `data.db`. After each run, `pgrep -af server/server.js` showed no QA-started server.
 
-## Regression baseline for this page (2026-12-22)
-- **Code:** commit `67fe874` plus the working tree at that time. Uncommitted then: `public/app.js`, `public/styles.css`, `docs/design/sprint-3-ux-review.md`, and the new `test/e2e/question-bank.e2e.cjs`.
-- **`npm run e2e`, 3 consecutive runs:** each `# tests 104 # pass 104 # fail 0 # todo 0`.
-- **`npm test`:** `# tests 295 # pass 295 # fail 0`.
-- **Per-file runs:**
-  - `node --test test/user-validation.test.js`: 37/37
+## Regression baseline for this page (latest, 2026-12-22)
+- **Code:** commit `9aa18c0` plus the working tree while the runs started. QA's then-uncommitted files: `test/e2e/learning-paths.e2e.cjs`, `test/e2e/path-certificates.e2e.cjs`, the new assertions in `test/e2e/question-bank.e2e.cjs`, and (from run 3 on) `test/e2e/xss-sinks.e2e.cjs`. Other agents were editing `public/app.js`, `server/db.js` and `server/server.js` for URL validation after these runs: the orchestrator's re-run is the one that counts for those changes.
+- **New and changed e2e files, 3 runs:** `node --test --test-concurrency=1 test/e2e/learning-paths.e2e.cjs test/e2e/path-certificates.e2e.cjs test/e2e/question-bank.e2e.cjs test/e2e/journeys.e2e.cjs`: each `# tests 42 # pass 42 # fail 0`.
+- **`test/e2e/xss-sinks.e2e.cjs`, 3 runs:** each `# tests 4 # pass 3 # fail 0 # todo 1`. The TODO is open bug BUG-7.
+- **`npm run e2e`, 3 consecutive runs:**
+  - run 1: `# tests 125 # pass 125 # fail 0 # todo 0`
+  - run 2: `# tests 125 # pass 125 # fail 0 # todo 0`
+  - run 3: `# tests 129 # pass 128 # fail 0 # todo 1`. The new xss file joined the glob, and its BUG-7 TODO is the only not-ok line.
+- **`npm test`:** `# tests 312 # pass 312 # fail 0`.
+- **API files, run on their own:**
+  - `test/paths.test.js`: 24/24
+  - `test/path-certificates.test.js`: 10/10
+  - `test/user-validation.test.js`: 37/37
   - `test/reset-links.test.js`: 7/7
   - `test/quiz-draw.test.js`: 14/14
   - `test/quiz-draw.unit.test.js`: 9/9
-- **E2E flakiness checks:**
-  - `node --test test/e2e/account-security.e2e.cjs`: 5 runs, each 23/23.
-  - `node --test --test-concurrency=1 test/e2e/no-length-badge.e2e.cjs test/e2e/question-bank.e2e.cjs`: 3 runs, each 17/17.
+- **Earlier flakiness checks:**
+  - `test/e2e/account-security.e2e.cjs`: 5 runs, each 23/23.
+  - `no-length-badge` + `question-bank`: 3 runs, each 17/17. At that point the question-bank file had 10 tests.
 - **Retro rule:** "green" still means the orchestrator re-runs `npm test` ×3 and `npm run e2e`. The counts above are QA's own runs.
 
 ## LMS-18: An admin password change cancels the user's outstanding reset links
@@ -71,7 +78,13 @@ Owner: qa-engineer · Branch `sprint-3` · Bugs: `docs/qa/bugs.md` · Plans: `do
 | Verdict | **Ready for PO acceptance** |
 | Date | 2026-12-22 |
 | API / unit evidence | `test/quiz-draw.test.js` (14 tests): AC1–AC7, AC10, migration, BUG-6. `test/quiz-draw.unit.test.js` (9 tests): seeded RNG distribution, so no flaky statistics. |
-| E2E evidence | `test/e2e/question-bank.e2e.cjs` (10 tests). AC8: labelled fields; the hint follows the value; client errors inline with no request; a real server 400 inline (body rewritten); one PUT on double-click; 375px light/dark. AC9: intro stats and the "picked at random" line; "Question i of 5" legends; `#quizProgress`; the result uses the drawn set; the review lists only the drawn questions in draw order, with Correct/Incorrect in words; 375px light/dark. AC7 in the browser: a reload offers **Resume assessment** with start time and time left, and the same questions in the same order, with no attempt used. AC6 in the browser (draw 0). |
+| E2E evidence | `test/e2e/question-bank.e2e.cjs` (12 tests; re-verified 2026-12-22 after the frontend fixed the UX Majors). AC8: labelled fields; the hint follows the value; client errors inline with no request; a real server 400 inline (body rewritten); one PUT on double-click; 375px light/dark. AC9: intro stats and the "picked at random" line; "Question i of 5" legends; `#quizProgress`; the result uses the drawn set; the review lists only the drawn questions in draw order, with Correct/Incorrect in words; 375px light/dark. AC7 in the browser: a reload offers **Resume assessment** with start time and time left, and the same questions in the same order, with no attempt used. AC6 in the browser (draw 0). **UX Majors (new assertions):**
+  - The Add-question fields are found by label: Question, Type, Points, Explanation (`nqText`/`nqType`/`nqPoints`/`nqExpl`).
+  - The options are a named group, "Options (tick the correct one)" or "…ones", or "Correct answer" for True/False.
+  - Each option is labelled "Option i" or "Option i is correct", and adding a question by label grows the pool to 11.
+  - Each attempt card is a group named "Question i of 5 {text} (1 pt)".
+  - After a pass, the review names "Your answer" and "Correct answer" in words.
+  - Before a pass, only "Your answer" is shown, never "Correct answer". |
 | Regression guard | `journeys.e2e.cjs` "quiz: learner passes the assessment and the course reaches 100%", green in the 3 full runs. |
 | Open bugs | none. **BUG-6** (Minor, submit 500 on non-list answers) was fixed by the backend and verified by QA on 2026-12-22 (see `docs/qa/bugs.md`). |
 
@@ -83,8 +96,70 @@ Owner: qa-engineer · Branch `sprint-3` · Bugs: `docs/qa/bugs.md` · Plans: `do
 | Evidence | `test/e2e/no-external-hosts.e2e.cjs` (2 tests: every seeded course page and video, played, with a request log containing no non-local host). The harness network guard in `test/e2e/helpers.cjs` fails any test that reaches an unstubbed external host and names the host. `test/seed-hosts.test.js` (backend). Mutation in a scratchpad copy (Google URL put back into a seeded lesson) fails with `Identifying hazards: requests to non-local hosts: https://commondatastorage.googleapis.com/…`. |
 | Open bugs | none |
 
-## Pending
-| Story | State |
+## LMS-5a: Learning paths: build a path, assign it and track its progress
+| Item | Value |
 |---|---|
-| LMS-5a | Waiting for T22 (`test/e2e/learning-paths.e2e.cjs`). It will include the PO decision that an unassigned learner opening a path page sees "This path doesn't exist or isn't assigned to you." (404 per ADR-0007). |
-| LMS-5b | Waiting for T26 (`test/e2e/path-certificates.e2e.cjs`). |
+| Verdict | **Ready for PO acceptance** |
+| Date | 2026-12-22 |
+| API evidence | `test/paths.test.js` (24 tests, all pass): AC1–AC6, including 403 for non-staff roles, the manager team rule, idempotent assignment and the A6 due-date cases. `test/enrollments.test.js` is unedited and green (the shared enrolment helper changed nothing). |
+| E2E evidence (AC7) | `test/e2e/learning-paths.e2e.cjs`, 13 tests. See the list below this table. |
+| Mutation checks (scratchpad copies only) | (1) Server team check removed: the manager test fails. (2) The server's draft filter for non-staff removed: the draft test fails on the API-level assertion. A client-only change to the draft list is not caught, because the server already hides drafts; that is by design. |
+| Open bugs | none |
+
+What the 13 LMS-5a e2e tests cover:
+- **Keyboard-only build:**
+  - adding courses with "Add a course" and Enter;
+  - Move up/down by button name, with end buttons disabled, focus following the moved item, and the other button taking focus at the top;
+  - Remove, with focus moving to the next item;
+  - `#pfLive` announcements;
+  - Create, then Save, with the order persisted through the API.
+- **Focus to the page heading** after Create, Save and Assign (UX m2).
+- **Errors:**
+  - client errors "Enter a title for the path." and "Add at least one course." are inline with no request;
+  - server 400s (request body rewritten: unknown course, title too long) show inline as sent, and nothing is saved.
+- **Delete** (confirm accepted) keeps every enrolment and its progress.
+- **Drafts:** "Draft: hidden from learners" for staff. Drafts are hidden for the learner and the manager both in the page and in the data the browser receives.
+- **Assignment:**
+  - admin assigns with a past due date (hint shown, toast, Learners table);
+  - "Select at least one learner." inline;
+  - "Everyone you can assign already has this path." with the button disabled;
+  - the instructor assigns, and the table key is shown (UX m4).
+- **Manager:**
+  - only direct reports are offered, and outsiders are not shown;
+  - a crafted outsider id gets "You can only assign your own team" and nothing is written;
+  - the Team paths tab works.
+- **Learner:**
+  - sees only assigned paths;
+  - progress goes 0% → 33% after completing a course in the browser;
+  - an unassigned or unknown path shows "This path doesn't exist or isn't assigned to you." (PO decision, 404 per ADR-0007);
+  - `#/admin/paths` and `#/admin/path/:id` redirect with "You don't have access to that page.".
+- **Security and layout:** XSS in titles and descriptions renders as text; 375px light/dark for the builder, path page and My paths, with 40×40 move buttons.
+
+## LMS-5b: Learning paths: path certificate
+| Item | Value |
+|---|---|
+| Verdict | **Ready for PO acceptance** |
+| Date | 2026-12-22 |
+| API evidence | `test/path-certificates.test.js` (10 tests, all pass): AC1–AC5 and AC8, including the same-transaction rollback. |
+| E2E evidence (AC6, plus AC1/2/4/5/8 in the browser) | `test/e2e/path-certificates.e2e.cjs`, 6 tests. See the list below this table. The existing course-certificate journey (`journeys.e2e.cjs` "certificate: …") stays green. |
+| Mutation checks (scratchpad copies only) | (1) `esc()` removed from the path title on the certificate: the security test fails. (2) "← Certificates" always shown: the verify test fails. |
+| Open bugs | none |
+
+What the 6 LMS-5b e2e tests cover:
+- **Issuance in the browser:** completing the last course issues a `P` + 12 hex code. The path-page banner links to the certificate, and the My paths card shows "Completed" and "Certificate ready" (UX m3).
+- **Certificates list:** the path certificate comes first with the "Learning path" badge; course certificates show "Course".
+- **Certificate view:**
+  - shows the name, the stored path title and the `.cert-courses` list;
+  - no links and no "deleted" or "renamed" text;
+  - "← Certificates" only when signed in.
+- **Public verify (signed out):** works with a lower-case code; course codes show the unchanged course view; an unknown code shows "Certificate not found" and "Check the code and try again." (no "case-sensitive").
+- **Snapshot:** after renaming the path and a course and then deleting the path, the certificate still shows the original title and courses.
+- **Issued at assignment** when every course is already complete, and issued only once across re-assign and re-complete.
+- **Security and layout:** XSS in path and course titles renders as text; 375px light/dark with padding 24px/16px and the fixed paper colour.
+
+## Q2 XSS audit: permanent regression test (not a story)
+| Item | Value |
+|---|---|
+| State | `test/e2e/xss-sinks.e2e.cjs` added and green. **BUG-7** (Minor, open, frontend) is tracked as a TODO test. |
+| What it does | Hostile legacy rows are written directly into the harness temp DB: HTML in every text field; `javascript:`/`data:`/`java\tscript:` URLs in `video_url`, `attachment_url` and `thumbnail_url`; a quote/paren CSS payload in `thumbnail_url`; markup in `pass_mark`, `max_attempts`, `time_limit_min`, `draw_count`, `points` and `duration_sec`. Every screen that renders them is then opened as admin, instructor, manager, learner and signed out. Every screen is checked for: `window.__xss` undefined; no injected element; no `href`/`src`/`action`/`formaction`/`poster` with a dangerous scheme; no navigation to one; thumbnail `url()` closed with no extra declaration; quiz settings showing 0; zero page errors. |
+| Mutation check | Reverting the thumbnail `cssUrl` fix fails the admin, instructor and learner tests ("thumbnail style gained a color declaration"). Reverting the PDF iframe `safeUrl` alone fails the admin and learner tests ("dangerous URL attributes" on the PDF lesson). |

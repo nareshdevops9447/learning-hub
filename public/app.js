@@ -2,6 +2,16 @@
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+/** Q2 (tech review T28 m2): a numeric API field rendered into HTML. Anything that is not a finite number renders as 0, never as markup. */
+const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+/** Q2: URL for href/src. Only http(s) URLs and same-origin paths pass; javascript:, data:, vbscript: and the rest become ''. */
+const safeUrl = (u) => {
+  const s = String(u ?? '').trim();
+  if (!s) return '';
+  try { const p = new URL(s, location.href).protocol; return p === 'http:' || p === 'https:' ? s : ''; } catch { return ''; }
+};
+/** Q2: URL inside CSS url('…'): a safe URL with quotes, parens, backslashes and whitespace percent-encoded (no breaking out of url()). */
+const cssUrl = (u) => safeUrl(u).replace(/['"()\\\s]/g, (c) => '%' + c.charCodeAt(0).toString(16).padStart(2, '0').toUpperCase());
 const fmtDate = (d) => d ? new Date(String(d).includes('T') ? d : String(d).replace(' ', 'T') + 'Z').toLocaleDateString() : '—';
 const fmtTime = (s) => { s = Math.round(s || 0); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const today = () => new Date().toISOString().slice(0, 10);
@@ -57,7 +67,8 @@ const isStaff = () => ['admin', 'instructor'].includes(state.user?.role);
 const canReport = () => ['admin', 'instructor', 'manager'].includes(state.user?.role);
 
 function progressBar(pct) {
-  return `<div class="progress ${pct >= 100 ? 'done' : ''}" title="${pct}%"><span style="width:${pct || 0}%"></span></div>`;
+  pct = num(pct);   // Q2: rendered into title= and style=, so numbers only
+  return `<div class="progress ${pct >= 100 ? 'done' : ''}" title="${pct}%"><span style="width:${pct}%"></span></div>`;
 }
 function statusBadge(e) {
   if (!e) return '';
@@ -67,8 +78,9 @@ function statusBadge(e) {
   return '<span class="badge">Not started</span>';
 }
 const palette = ['#4f46e5', '#0891b2', '#16a34a', '#c2410c', '#9333ea', '#be123c'];
-const thumb = (c) => c.thumbnail_url
-  ? `<div class="thumb" style="background:center/cover url('${esc(c.thumbnail_url)}')"></div>`
+// Q2: esc() alone is not enough inside style="…url('…')": the browser decodes &#39; back to ' before CSS parsing.
+const thumb = (c) => cssUrl(c.thumbnail_url)
+  ? `<div class="thumb" style="background:center/cover url('${esc(cssUrl(c.thumbnail_url))}')"></div>`
   : `<div class="thumb" style="background:${palette[c.id % palette.length]}">${esc((c.title || '?')[0])}</div>`;
 
 /** Very small, safe markdown subset: headings, bold, italics, lists, links, paragraphs. */
@@ -445,7 +457,7 @@ const itemIcon = (it) => it.completed ? '<span class="icon done">✓</span>'
   : it.locked ? '<span class="icon">🔒</span>' : `<span class="icon">${it.kind === 'quiz' ? '?' : it.type === 'video' ? '▶' : '≡'}</span>`;
 const itemHref = (it) => `#/${it.kind}/${it.id}`;
 function itemMeta(it) {
-  if (it.kind === 'quiz') return `${it.question_count} questions · pass ${it.pass_mark}%${it.best_score != null ? ` · best ${it.best_score}%` : ''}`;
+  if (it.kind === 'quiz') return `${num(it.question_count)} questions · pass ${num(it.pass_mark)}%${it.best_score != null ? ` · best ${num(it.best_score)}%` : ''}`;
   if (it.type === 'video') {
     const pct = it.watched_duration ? Math.min(100, Math.round(it.watched_seconds / it.watched_duration * 100)) : 0;
     return `Video${it.duration_sec ? ' · ' + fmtDuration(it.duration_sec) : ''}${pct && !it.completed ? ` · ${pct}% watched` : ''}`;
@@ -476,7 +488,7 @@ on('/course/:id', async (view, id) => {
           ${c.enrollment.due_date ? `<br>Due ${fmtDueDate(c.enrollment.due_date)}` : ''}</div>
           <div style="margin-top:.8rem" class="row">
             ${nextItem ? `<a class="btn primary" href="${itemHref(nextItem)}">${pct ? 'Continue' : 'Start course'}</a>` : ''}
-            ${c.certificate ? `<a class="btn" href="#/certificate/${c.certificate.code}">View certificate</a>` : ''}
+            ${c.certificate ? `<a class="btn" href="#/certificate/${encodeURIComponent(c.certificate.code)}">View certificate</a>` : ''}
           </div>`
         : `<p class="muted small">${c.total_items} learning items</p>
            <button class="btn primary" id="enrollBtn">Enroll now</button>`}
@@ -502,21 +514,23 @@ on('/lesson/:id', async (view, id) => {
   const [l] = await Promise.all([api(`/api/lessons/${id}`)]);
   const course = await api(`/api/courses/${l.course.id}`);
   const items = course.modules.flatMap(m => [...m.lessons, ...m.quizzes]);
-  const isVideo = l.type === 'video' && l.video_url;
+  // Q2: lesson URLs are staff-entered. Only http(s) and same-origin paths are loaded or linked (no javascript:/data:).
+  const videoSrc = safeUrl(l.video_url), attachUrl = safeUrl(l.attachment_url);
+  const isVideo = l.type === 'video' && videoSrc;
   view.innerHTML = `
     <p class="small"><a href="#/course/${course.id}">← ${esc(course.title)}</a></p>
     <div class="player-layout">
       <div class="stack">
         <h1>${esc(l.title)}</h1>
-        ${isVideo ? `<video id="vid" controls playsinline preload="metadata" src="${esc(l.video_url)}"></video>
+        ${isVideo ? `<video id="vid" controls playsinline preload="metadata" src="${esc(videoSrc)}"></video>
           <div class="card small">
             <div class="row"><strong id="watchLabel">Watched 0%</strong><span class="spacer"></span><span id="watchStatus" class="badge ${l.completed ? 'ok' : ''}">${l.completed ? 'Completed' : `Watch ${Math.round(l.required_ratio * 100)}% to complete`}</span></div>
             <div style="margin-top:.4rem" id="watchBar">${progressBar(0)}</div>
             <div class="muted" style="margin-top:.3rem">Progress is saved automatically — you can leave and resume where you stopped. Skipping ahead doesn't count as watching.</div>
           </div>
           <div id="durNotice" role="status"></div>` : ''}
-        ${l.type === 'pdf' && l.attachment_url ? `<iframe src="${esc(l.attachment_url)}" style="width:100%;height:70vh;border:1px solid var(--border);border-radius:12px"></iframe>` : ''}
-        ${l.attachment_url && l.type !== 'pdf' ? `<p><a class="btn sm" href="${esc(l.attachment_url)}" target="_blank" rel="noopener">⬇ Download attachment</a></p>` : ''}
+        ${l.type === 'pdf' && attachUrl ? `<iframe src="${esc(attachUrl)}" style="width:100%;height:70vh;border:1px solid var(--border);border-radius:12px"></iframe>` : ''}
+        ${attachUrl && l.type !== 'pdf' ? `<p><a class="btn sm" href="${esc(attachUrl)}" target="_blank" rel="noopener">⬇ Download attachment</a></p>` : ''}
         ${l.content ? `<div class="card lesson-content">${md(l.content)}</div>` : ''}
         <div class="row no-print">
           ${l.prev && !l.prev.locked ? `<a class="btn" href="#/${l.prev.kind}/${l.prev.id}">← Previous</a>` : ''}
@@ -617,7 +631,7 @@ on('/quiz/:id', async (view, id) => {
   const q = await api(`/api/quizzes/${id}`);
   const left = q.max_attempts ? q.max_attempts - q.attempts_used : '∞';
   // LMS-6: each attempt may draw k of the n pool questions; an open (unsubmitted) attempt is resumed, never discarded.
-  const n = q.question_count, k = q.questions_per_attempt ?? n, drawn = k > 0 && k < n;
+  const n = num(q.question_count), k = q.questions_per_attempt == null ? n : num(q.questions_per_attempt), drawn = k > 0 && k < n;
   const open = q.open_attempt;
   const canStart = !q.passed && (left === '∞' || left > 0) && n;
   const timeLeft = open?.deadline ? Math.max(0, (Date.parse(open.deadline) - Date.now()) / 1000) : null;
@@ -627,10 +641,10 @@ on('/quiz/:id', async (view, id) => {
     ${q.description ? `<p class="muted">${esc(q.description)}</p>` : ''}
     <div class="stats" style="margin:1rem 0">
       <div class="card stat"><div class="value">${drawn ? k : n}</div><div class="label">${drawn ? 'Questions per attempt' : 'Questions'}</div></div>
-      <div class="card stat"><div class="value">${q.pass_mark}%</div><div class="label">Pass mark</div></div>
-      <div class="card stat"><div class="value">${q.time_limit_min ? q.time_limit_min + 'm' : '—'}</div><div class="label">Time limit</div></div>
+      <div class="card stat"><div class="value">${num(q.pass_mark)}%</div><div class="label">Pass mark</div></div>
+      <div class="card stat"><div class="value">${num(q.time_limit_min) ? num(q.time_limit_min) + 'm' : '—'}</div><div class="label">Time limit</div></div>
       <div class="card stat"><div class="value">${left}</div><div class="label">Attempts left</div></div>
-      <div class="card stat"><div class="value">${q.best_score ?? '—'}${q.best_score != null ? '%' : ''}</div><div class="label">Best score</div></div>
+      <div class="card stat"><div class="value">${q.best_score != null ? num(q.best_score) : '—'}${q.best_score != null ? '%' : ''}</div><div class="label">Best score</div></div>
     </div>
     ${q.passed ? '<div class="alert ok">✓ You passed this assessment.</div>' : ''}
     ${!n ? '<p class="muted">This assessment has no questions yet.</p>' : ''}
@@ -640,7 +654,7 @@ on('/quiz/:id', async (view, id) => {
       : canStart ? '<button class="btn primary" id="startBtn">Start assessment</button>' : ''}
     ${!q.passed && left !== '∞' && left <= 0 ? '<div class="alert bad">No attempts left. Contact your instructor to reset attempts.</div>' : ''}
     ${q.attempts.length ? `<h2>Your attempts</h2><div class="card table-wrap"><table><thead><tr><th>#</th><th>Date</th><th>Score</th><th>Result</th></tr></thead>
-      <tbody>${q.attempts.filter(a => a.submitted_at).map((a, i, arr) => `<tr><td>${arr.length - i}</td><td>${fmtDate(a.submitted_at)}</td><td>${a.score}%</td>
+      <tbody>${q.attempts.filter(a => a.submitted_at).map((a, i, arr) => `<tr><td>${arr.length - i}</td><td>${fmtDate(a.submitted_at)}</td><td>${num(a.score)}%</td>
       <td>${a.passed ? '<span class="badge ok">Passed</span>' : '<span class="badge bad">Failed</span>'}</td></tr>`).join('')}</tbody></table></div>` : ''}
     ${isStaff() ? `<p><a class="btn sm" href="#/admin/quiz/${q.id}">Edit questions</a></p>` : ''}`;
   const sb = $('#startBtn'); if (sb) sb.onclick = () => takeQuiz(view, q);
@@ -656,7 +670,7 @@ async function takeQuiz(view, quiz) {
       <p class="muted small" id="quizProgress">0 of ${k} answered</p>
       ${a.questions.map((qq, i) => `<div class="card question"><fieldset class="qset" aria-labelledby="qL${i} qT${i}">
         <legend class="muted small" id="qL${i}">Question ${i + 1} of ${k}</legend>
-        <h3 id="qT${i}">${esc(qq.text)} <span class="muted small">(${qq.points} pt${qq.points > 1 ? 's' : ''}${qq.type === 'multiple' ? ', select all that apply' : ''})</span></h3>
+        <h3 id="qT${i}">${esc(qq.text)} <span class="muted small">(${num(qq.points)} pt${num(qq.points) > 1 ? 's' : ''}${qq.type === 'multiple' ? ', select all that apply' : ''})</span></h3>
         ${qq.options.map((o, oi) => `<label class="option"><input type="${qq.type === 'multiple' ? 'checkbox' : 'radio'}" name="q${qq.id}" value="${oi}"> ${esc(o)}</label>`).join('')}
       </fieldset></div>`).join('')}
       <button class="btn primary">Submit answers</button>
@@ -693,7 +707,7 @@ function showResult(view, quiz, r) {
   view.innerHTML = `
     <h1>${esc(quiz.title)} — result</h1>
     <div class="alert ${r.passed ? 'ok' : 'bad'}" style="font-size:1.1rem">
-      ${r.passed ? '🎉 Passed!' : 'Not passed this time.'} You scored <strong>${r.score}%</strong> (${r.points}/${r.max_points} points). Pass mark: ${r.pass_mark}%.
+      ${r.passed ? '🎉 Passed!' : 'Not passed this time.'} You scored <strong>${num(r.score)}%</strong> (${num(r.points)}/${num(r.max_points)} points). Pass mark: ${num(r.pass_mark)}%.
       ${r.late ? '<br>Submitted after the time limit — answers were not counted.' : ''}
       ${!r.passed && r.attempts_left != null ? `<br>${r.attempts_left} attempt(s) left.` : ''}
     </div>
@@ -969,7 +983,13 @@ on('/certificate/:code', async (view, code) => {
   }
   const path = c.kind === 'path';
   const courses = path && Array.isArray(c.courses) ? c.courses : [];
-  view.innerHTML = `<div class="row no-print" style="margin-bottom:1rem"><a href="#/certificates">← Certificates</a><span class="spacer"></span><button class="btn" onclick="print()">Print / Save PDF</button></div>
+  // UX S3 T25 m2: "← Certificates" only for a signed-in viewer. Public routes skip loading the user, so a stored token is
+  // checked here with a plain fetch (no logout/login screen on an expired token: this page must stay public).
+  let signedIn = !!state.user;
+  if (!signedIn && state.token) {
+    signedIn = await fetch('/api/me', { headers: { Authorization: `Bearer ${state.token}` } }).then(r => r.ok).catch(() => false);
+  }
+  view.innerHTML = `<div class="row no-print" style="margin-bottom:1rem">${signedIn ? '<a href="#/certificates">← Certificates</a>' : ''}<span class="spacer"></span><button class="btn" onclick="print()">Print / Save PDF</button></div>
     <div class="certificate">
       <div style="letter-spacing:.3em;font-size:.8rem">LEARNING HUB</div>
       <h1>Certificate of Completion</h1>
@@ -1045,7 +1065,7 @@ on('/appraisal/:id', async (view, id) => {
       ${a.manager_comments !== null || mgrEdit ? `<div class="field"><label>Manager feedback</label><textarea id="mgrC" ${mgrEdit ? '' : 'disabled'}>${esc(a.manager_comments || '')}</textarea></div>` : ''}
     </div>
     ${a.goals || mgrEdit ? `<div class="field"><label>Goals & development plan for next period</label><textarea id="goals" ${mgrEdit ? '' : 'disabled'} placeholder="e.g. Complete 'Effective Communication' by Q1">${esc(a.goals || '')}</textarea></div>` : ''}
-    ${a.overall_rating != null ? `<div class="alert"><strong>Overall rating: ${a.overall_rating} / 5</strong></div>` : ''}
+    ${a.overall_rating != null ? `<div class="alert"><strong>Overall rating: ${esc(a.overall_rating)} / 5</strong></div>` : ''}
     <div class="row">
       ${selfEdit ? '<button class="btn" id="saveSelf">Save draft</button><button class="btn primary" id="submitSelf">Submit to manager</button>' : ''}
       ${mgrEdit ? '<button class="btn" id="saveMgr">Save draft</button><button class="btn primary" id="completeMgr">Complete review</button>' : ''}
@@ -1328,7 +1348,7 @@ on('/people/:id', async (view, id) => {
     </tbody></table></div>
     <h2>Assessment history</h2>
     <div class="card table-wrap"><table><thead><tr><th>Date</th><th>Course</th><th>Assessment</th><th>Score</th><th>Result</th></tr></thead><tbody>
-      ${r.attempts.map(a => `<tr><td>${fmtDate(a.submitted_at)}</td><td>${esc(a.course)}</td><td>${esc(a.quiz)}</td><td>${a.score}%</td>
+      ${r.attempts.map(a => `<tr><td>${fmtDate(a.submitted_at)}</td><td>${esc(a.course)}</td><td>${esc(a.quiz)}</td><td>${num(a.score)}%</td>
         <td>${a.passed ? '<span class="badge ok">Passed</span>' : '<span class="badge bad">Failed</span>'}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No attempts yet.</td></tr>'}
     </tbody></table></div>`;
   $$('[data-unenroll]').forEach(b => b.onclick = async () => {
@@ -1404,7 +1424,7 @@ on('/admin/course/:id', async (view, id) => {
           ${noLength(l)
             ? `<button class="btn sm" data-editl="${l.id}" data-m="${m.id}" data-setlen aria-label="Set length for ${esc(l.title)}">Set length</button>`
             : `<button class="btn sm" data-editl="${l.id}" data-m="${m.id}" aria-label="Edit ${esc(l.title)}">Edit</button>`}<button class="btn sm danger" data-dell="${l.id}" aria-label="Delete ${esc(l.title)}">✕</button></div>`).join('')}
-        ${m.quizzes.map(q => `<div class="item"><span class="icon">?</span><div style="flex:1"><div>${esc(q.title)}</div><div class="small muted">${q.question_count} questions${q.draw_count > 0 && q.question_count ? ` · ${Math.min(q.draw_count, q.question_count)} per attempt` : ''} · pass ${q.pass_mark}% · ${q.max_attempts || '∞'} attempts</div></div>
+        ${m.quizzes.map(q => `<div class="item"><span class="icon">?</span><div style="flex:1"><div>${esc(q.title)}</div><div class="small muted">${num(q.question_count)} questions${num(q.draw_count) > 0 && num(q.question_count) ? ` · ${Math.min(num(q.draw_count), num(q.question_count))} per attempt` : ''} · pass ${num(q.pass_mark)}% · ${num(q.max_attempts) || '∞'} attempts</div></div>
           <a class="btn sm" href="#/admin/quiz/${q.id}">Questions</a><button class="btn sm danger" data-delq="${q.id}" aria-label="Delete ${esc(q.title)}">✕</button></div>`).join('')}
         <div class="item"><button class="btn sm" data-addl="${m.id}">+ Lesson</button><button class="btn sm" data-addq="${m.id}">+ Assessment</button></div>
         <div data-lform="${m.id}"></div>
@@ -1464,6 +1484,13 @@ on('/admin/course/:id', async (view, id) => {
       const seq = ++probeSeq;
       probing = false;
       if (!url) return;
+      // BUG-7: never load a javascript:/data:/other non-http(s) URL (legacy rows, typed URLs). The field keeps the text so staff can fix it.
+      if (!safeUrl(url)) {
+        if (autoFilled) { dur.value = ''; autoFilled = false; }
+        durStatus.textContent = dur.value.trim() ? '' : "Couldn't read the length from this video. Enter it yourself.";
+        showParsed();
+        return;
+      }
       probing = true; typedDuringProbe = false;
       durStatus.textContent = 'Reading the length from the video…';
       const secs = await probeDuration(url).catch(() => 0);
@@ -1554,7 +1581,8 @@ function fmtDuration(sec) {
 
 function probeDuration(url) {
   return new Promise((resolve, reject) => {
-    const v = document.createElement('video'); v.preload = 'metadata'; v.src = url;
+    if (!safeUrl(url)) return reject(new Error('unsafe url'));   // BUG-7: defence in depth for any caller
+    const v = document.createElement('video'); v.preload = 'metadata'; v.src = safeUrl(url);
     v.onloadedmetadata = () => Number.isFinite(v.duration) && v.duration > 0 ? resolve(Math.round(v.duration)) : reject(new Error('no duration')); v.onerror = reject;
     setTimeout(() => reject(new Error('timeout')), 8000);
   });
@@ -1566,9 +1594,9 @@ on('/admin/quiz/:id', async (view, id) => {
     <h1>Assessment: ${esc(q.title)}</h1>
     <form class="card" id="qs"><div class="form-grid">
       <div class="field"><label for="qsTitle">Title</label><input id="qsTitle" name="title" value="${esc(q.title)}"></div>
-      <div class="field"><label for="qsPass">Pass mark (%)</label><input id="qsPass" name="pass_mark" type="number" min="0" max="100" value="${q.pass_mark}"></div>
-      <div class="field"><label for="qsAttempts">Max attempts (0 = unlimited)</label><input id="qsAttempts" name="max_attempts" type="number" min="0" value="${q.max_attempts}"></div>
-      <div class="field"><label for="qsTime">Time limit (minutes, 0 = none)</label><input id="qsTime" name="time_limit_min" type="number" min="0" value="${q.time_limit_min}"></div>
+      <div class="field"><label for="qsPass">Pass mark (%)</label><input id="qsPass" name="pass_mark" type="number" min="0" max="100" value="${num(q.pass_mark)}"></div>
+      <div class="field"><label for="qsAttempts">Max attempts (0 = unlimited)</label><input id="qsAttempts" name="max_attempts" type="number" min="0" value="${num(q.max_attempts)}"></div>
+      <div class="field"><label for="qsTime">Time limit (minutes, 0 = none)</label><input id="qsTime" name="time_limit_min" type="number" min="0" value="${num(q.time_limit_min)}"></div>
       <div class="field"><label for="qsDraw">Questions per attempt</label>
         <input id="qsDraw" name="draw_count" type="number" inputmode="numeric" step="any" value="${Number(q.draw_count) || 0}" aria-describedby="qsDrawHint" style="max-width:8rem">
         <div class="field-error" id="qsDrawErr"></div>
@@ -1577,7 +1605,7 @@ on('/admin/quiz/:id', async (view, id) => {
     <label class="check" style="margin-bottom:.8rem"><input type="checkbox" name="shuffle" ${q.shuffle ? 'checked' : ''}> Shuffle question order</label>
     <button class="btn primary" id="qsSave">Save settings</button></form>
     <h2 id="qsPoolHead">${Number(q.draw_count) > 0 ? 'Questions in the pool' : 'Questions'} (${q.questions.length})</h2>
-    ${q.questions.map((qq, i) => `<div class="card question"><div class="row"><h3 style="flex:1">${i + 1}. ${esc(qq.text)}</h3><span class="badge">${qq.type}</span><span class="badge">${qq.points} pt</span>
+    ${q.questions.map((qq, i) => `<div class="card question"><div class="row"><h3 style="flex:1">${i + 1}. ${esc(qq.text)}</h3><span class="badge">${esc(qq.type)}</span><span class="badge">${num(qq.points)} pt</span>
       <button class="btn sm danger" data-delqq="${qq.id}">Delete</button></div>
       ${qq.options.map((o, oi) => `<div class="option ${qq.correct.includes(oi) ? 'correct' : ''}">${qq.correct.includes(oi) ? '✓' : '○'} ${esc(o)}</div>`).join('')}
       ${qq.explanation ? `<p class="small muted">Explanation: ${esc(qq.explanation)}</p>` : ''}</div>`).join('')}

@@ -226,6 +226,10 @@ describe('LMS-6 AC9: learner start, attempt, result', () => {
     const legends = await page.locator('#quizForm fieldset legend').allInnerTexts();
     assert.deepEqual(legends.map(s => s.trim()), [1, 2, 3, 4, 5].map(i => `Question ${i} of 5`));
     assert.equal(await page.locator('#quizForm .question').count(), 5);
+    // UX T15: each question card is a named group "Question i of k {text} (1 pt)".
+    for (let i = 1; i <= 5; i++) {
+      await page.getByRole('group', { name: new RegExp(`^Question ${i} of 5 Q(10|[1-9]) of the pool.* \\(1 pt\\)$`) }).waitFor();
+    }
     const texts = await drawnTexts(page);
     assert.equal(new Set(texts).size, 5, 'five distinct questions');
     assert.ok(texts.every(t => /^Q(10|[1-9]) of the pool/.test(t)), 'all from the pool');
@@ -277,6 +281,15 @@ describe('LMS-6 AC9: learner start, attempt, result', () => {
     assert.deepEqual(reviewTexts, drawn, 'review = the drawn questions, in draw order');
     assert.deepEqual((await page.locator('.question .sr-only').allTextContents()).map(s => s.trim()),
       ['Correct.', 'Correct.', 'Correct.', 'Correct.', 'Incorrect.']);
+    // UX T15 M3: after a pass, the review says in words which option was chosen and which is correct.
+    const qcards = page.locator('.question');
+    for (let i = 0; i < 4; i++) {
+      const right = qcards.nth(i).locator('.option').first();
+      assert.equal(await right.locator('.badge', { hasText: 'Your answer' }).count(), 1, `card ${i + 1}: Your answer`);
+      assert.equal(await right.locator('.badge', { hasText: 'Correct answer' }).count(), 1, `card ${i + 1}: Correct answer`);
+    }
+    assert.equal(await qcards.nth(4).getByText('Your answer').count(), 0, 'unanswered: no Your answer');
+    assert.equal(await qcards.nth(4).locator('.option').first().getByText('Correct answer').count(), 1, 'unanswered: the correct option is named');
     await assertClean(page);
     await closePage(page);
   });
@@ -311,6 +324,57 @@ describe('LMS-6 AC9: learner start, attempt, result', () => {
     await page.locator('#quizForm').waitFor();
     assert.deepEqual((await page.locator('#quizForm fieldset legend').allInnerTexts()).map(s => s.trim()),
       [1, 2, 3, 4].map(i => `Question ${i} of 4`));
+    await assertClean(page);
+    await closePage(page);
+  });
+  test('LMS-6 AC9 (UX M3): before a pass the review names the learner\'s answer but never the correct one', async () => {
+    const { quiz } = await makeQuiz({ passMark: 100 });
+    const page = await openIntro(quiz);
+    await page.getByRole('button', { name: 'Start assessment' }).click();
+    await page.locator('#quizForm').waitFor();
+    await page.locator('#quizForm .question').first().locator('input').nth(1).check();   // a wrong answer
+    await page.getByRole('button', { name: 'Submit answers' }).click();   // the harness accepts the confirm
+    await page.locator('h2', { hasText: 'Review: the 5 questions in this attempt' }).waitFor();
+    assert.equal(await page.locator('.question').first().getByText('Your answer').count(), 1);
+    assert.equal(await page.getByText('Correct answer', { exact: true }).count(), 0, 'correct answers not revealed before a pass');
+    await page.getByText('Correct answers are revealed once you pass.').waitFor();
+    await assertClean(page);
+    await closePage(page);
+  });
+});
+
+describe('LMS-6 UX: Add question form', () => {
+  test('LMS-6 UX M1/M2: the Add question fields and options are labelled and grouped; adding a question grows the pool', async () => {
+    const { quiz } = await makeQuiz({ draw: 5 });
+    const page = await recPage();
+    await loginAs(page, 'admin');
+    await page.goto(`/#/admin/quiz/${quiz.id}`);
+    const form = page.locator('#nq');
+    for (const [label, id] of [['Question', 'nqText'], ['Type', 'nqType'], ['Points', 'nqPoints'], ['Explanation (shown after passing)', 'nqExpl']]) {
+      assert.equal(await form.getByLabel(label, { exact: true }).getAttribute('id'), id, `${label} is labelled`);
+    }
+    const single = form.getByRole('group', { name: 'Options (tick the correct one)' });
+    await single.waitFor();
+    for (let i = 1; i <= 2; i++) {
+      await single.getByLabel(`Option ${i}`, { exact: true }).waitFor();
+      await single.getByLabel(`Option ${i} is correct`, { exact: true }).waitFor();
+    }
+    await single.getByLabel('Option 3 (optional)', { exact: true }).waitFor();
+    await form.getByLabel('Type', { exact: true }).selectOption('multiple');
+    await form.getByRole('group', { name: 'Options (tick the correct ones)' }).waitFor();
+    await form.getByLabel('Type', { exact: true }).selectOption('truefalse');
+    await form.getByRole('group', { name: 'Correct answer' }).getByLabel('False').waitFor();
+    await form.getByLabel('Type', { exact: true }).selectOption('single');
+    await form.getByLabel('Question', { exact: true }).fill(`Added by label ${XSS}`);
+    const opts = form.getByRole('group', { name: 'Options (tick the correct one)' });
+    await opts.getByLabel('Option 1', { exact: true }).fill('No');
+    await opts.getByLabel('Option 2', { exact: true }).fill('Yes');
+    await opts.getByLabel('Option 2 is correct', { exact: true }).check();
+    await form.getByRole('button', { name: 'Add question' }).click();
+    await waitUntil(async () => (await toasts(page)).includes('Question added'), { message: 'Question added toast' });
+    await page.locator('#qsPoolHead', { hasText: 'Questions in the pool (11)' }).waitFor();
+    const added = (await admin(`/api/quizzes/${quiz.id}`)).questions.find(q => q.text.startsWith('Added by label'));
+    assert.deepEqual([added.options, added.correct], [['No', 'Yes'], [1]]);
     await assertClean(page);
     await closePage(page);
   });

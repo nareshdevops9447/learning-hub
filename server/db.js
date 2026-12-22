@@ -162,6 +162,10 @@ addColumn('users', 'locked_until', 'locked_until TEXT');
 // LMS-6: questions drawn per attempt (0 = all) and the drawn ids stored with each attempt (JSON; NULL = all questions).
 addColumn('quizzes', 'draw_count', 'draw_count INTEGER NOT NULL DEFAULT 0');
 addColumn('quiz_attempts', 'question_ids', 'question_ids TEXT');
+// Quiz settings used to be stored unvalidated: reset out-of-range or non-integer values to the column defaults (Sprint 3 review m2).
+db.exec(`UPDATE quizzes SET pass_mark = 70 WHERE typeof(pass_mark) <> 'integer' OR pass_mark NOT BETWEEN 0 AND 100`);
+db.exec(`UPDATE quizzes SET max_attempts = 3 WHERE typeof(max_attempts) <> 'integer' OR max_attempts NOT BETWEEN 0 AND 1000`);
+db.exec(`UPDATE quizzes SET time_limit_min = 0 WHERE typeof(time_limit_min) <> 'integer' OR time_limit_min NOT BETWEEN 0 AND 1440`);
 // LMS-7 / ADR-0003: admin-issued single-use reset links. Only sha256(token) is stored.
 db.exec(`
 CREATE TABLE IF NOT EXISTS password_resets (

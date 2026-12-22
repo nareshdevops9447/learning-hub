@@ -130,6 +130,23 @@ Evidence: `docs/qa/sprint-3-verdicts.md` (QA verdicts dated 2026-12-22), orchest
 | BUG-6 | **Closed** | Fixed by the backend and verified by QA on 2026-12-22 (`test/quiz-draw.test.js`, "malformed answers never give a 500"; `docs/qa/bugs.md`). It was folded into LMS-6, so no points. |
 **Accounting of LMS-42's 2 points.** The work was done and accepted in Sprint 3 with the stakeholder's approval, so it **counts as delivered in Sprint 3** and is **removed from Sprint 4 Track P** (Track P is then 13 points, the whole approved-in-principle total about 26). It was **not** in the committed 20, so the Sprint 3 report shows it separately: committed 20 + stretch LMS-19 (1) + brought-forward LMS-42 (2). Velocity for planning stays "committed scope only" so that the unplanned 3 points do not inflate the number used for Sprint 4 capacity. Burned so far in Sprint 3: LMS-18, 17, 25, 22 (4 committed), LMS-19 (1), LMS-42 (2); still open: LMS-6 (5), LMS-5a (8), LMS-5b (3).
 
+### Sprint 3 acceptance log, round 3 and velocity (PO, 2026-12-22)
+Evidence: QA verdicts in `docs/qa/sprint-3-verdicts.md`; UX reviews `docs/design/sprint-3-ux-review.md` (LMS-6 Majors M2, M3 and Minor m1 verified FIXED in T25; T21 and T25 have no Blocker or Major); tech-lead final review `docs/scrum/sprints/sprint-3-review-tech.md` (snapshot `6c38fc3`: 0 Blocker, 0 Major, 3 Minor, so **DoD #3 is met**, which also clears the T28 condition on LMS-18, 17, 25, 19, 22 and 42); orchestrator re-runs: `npm test` 295 then 312, three times, green; baseline unit tests unedited since Sprint 2; e2e green except one deliberate TODO (BUG-7). I counted the named tests: `test/paths.test.js` 24, `test/path-certificates.test.js` 10, `test/e2e/path-certificates.e2e.cjs` 6, matching the QA report.
+| Story | Verdict | Evidence by criterion |
+|---|---|---|
+| LMS-6 (5) | **Accepted** | AC1 to AC7 and AC10: `test/quiz-draw.test.js` (14 tests, includes the migration and BUG-6) and `test/quiz-draw.unit.test.js` (9 tests, seeded RNG so the distribution and "different sets" checks are not flaky). AC8 and AC9: `test/e2e/question-bank.e2e.cjs` (12 tests: labelled field and hint, inline client and real server 400, one PUT on double-click, "Question i of 5", review of only the drawn questions with Correct/Incorrect in words, Resume assessment after a reload with the same questions and no attempt used, 375px light and dark, and the UX re-verification of the Majors). Existing quiz journey green. Mutation-checked by QA. |
+| LMS-5a (8) | **Accepted** | AC1 to AC6 (including 403 for non-staff, the manager team rule, idempotent assignment, A6 due-date cases, round half up, drafts hidden for learners and managers): `test/paths.test.js` (24 tests); `test/enrollments.test.js` unedited and green. AC7: `test/e2e/learning-paths.e2e.cjs` (13 tests: keyboard-only build with Move up/down and focus, inline errors, delete keeps enrolments, assignment, manager team limits, learner progress 0 to 33%, the 404 copy decided on 2026-12-22, route guard, XSS as text, 375px light and dark). Mutation-checked by QA. AC8 met. |
+| LMS-5b (3) | **Accepted** | AC1 to AC5 and AC8 (issued once in the completion transaction, with a rollback test; list with `kind`; public verify; unpublished or removed courses; issued at assignment if all complete): `test/path-certificates.test.js` (10 tests). AC6 and AC7: `test/e2e/path-certificates.e2e.cjs` (6 tests: issuance in the browser, list with the "Learning path" badge, certificate view and public verify, the stored snapshot after renaming and deleting, `esc()` on titles, 375px light and dark); the course-certificate journey stays green. Mutation-checked by QA. AC9 is a note, not a test. |
+**All Sprint 3 stories are now accepted:** LMS-18, 17, 25, 19, 22, 6, 5a, 5b, plus the brought-forward LMS-42.
+
+**Sprint 3 velocity summary (stated honestly)**
+- **Committed 20 points: 20 accepted** (LMS-18 1, LMS-17 1, LMS-25 1, LMS-22 1, LMS-6 5, LMS-5a 8, LMS-5b 3).
+- **Stretch LMS-19 (1): accepted.** Planned-scope total **21**. This is the number to compare with Sprint 1 (18) and Sprint 2 (19).
+- **LMS-42 (2): accepted**, brought forward from Sprint 4 Track P with the stakeholder's approval; reported **separately**, not part of the planning velocity.
+- **Unplanned work added during the sprint, not counted in velocity** (PO estimates of the effort, the tech lead confirms): BUG-6 about 0.5 (folded into LMS-6 and absorbed); review minor m2 grew into three hardening tasks: **Q1** quiz-settings validation plus legacy-row clean-up (`test/quiz-settings.test.js`, 7 tests; about 2), **Q2** frontend escaping audit of 22 interpolations, which found two real older holes (a `javascript:` URL in the PDF iframe and a thumbnail CSS breakout), plus the permanent `test/e2e/xss-sinks.e2e.cjs` (about 3), and **Q3** server-side URL validation (`test/url-validation.test.js`, 10 tests; about 2). About **7 to 7.5 points of unplanned security hardening**. Reason: the tech-lead review found stored-XSS and validation gaps that were already in the product; fixing them was worth more than the margin, and they match the stakeholder's "security first" principle. Because the planned items still finished, the sprint absorbed them, but the total effort was about 30 points against a capacity of 20, so **use 20 to 21, not 30, as the capacity for Sprint 4.**
+- **Open defect:** **BUG-7** (Minor, open, frontend): the lesson editor's duration probe loads an unsanitised legacy `video_url` (`javascript:` or `data:` rows). Defence in depth only (Q3 now rejects such URLs on write and the XSS test tracks it as a TODO); the frontend is fixing it. It does not block acceptance. Close it when the TODO test turns green.
+- **Remaining conditions before the sprint is closed:** (1) devops final `CHANGELOG.md` and README pass (new 400 messages, LMS-42 migration SQL in the runbook, notes from the PO decisions); (2) the **Sprint 2 CI conditions** on LMS-12, LMS-14 and LMS-15 (5 points that burn only when the PR runs exist) are still pending the stakeholder's Sprint 2 PR; (3) the **Sprint 3 pull request's CI run** with all four jobs green, including the `docker` job for LMS-42 (AC5); (4) BUG-7 fixed or knowingly deferred.
+
 ### Original proposed plan (kept for history) · committed 18 points
 **Proposed Sprint 3 goal:** Close the remaining account-security gaps (no stale reset links, no weak or whitespace-only passwords, no invalid roles), make missing video lengths visible to staff, and give instructors and admins randomised quizzes plus learning paths with a path certificate, without weakening any existing security or data-integrity rule.
 
@@ -900,7 +917,7 @@ A possible fill without LMS-4: LMS-18 + LMS-17 + LMS-25 + LMS-22 (4) + LMS-6 (5)
     - e2e: rewrite the role in the request body to `root` with `page.route` (UX §7), in `test/e2e/account-security.e2e.cjs`.
 
 ### LMS-6: Question bank and randomised quizzes
-- **Type:** Story · **Priority:** Could · **Estimate:** 5 (confirmed by the tech lead, Sprint 3 planning 2026-12-22) · **Status:** In sprint, **NOT yet accepted** (2026-12-22). QA says Ready, but UX review T15 left two Majors (Add-question form labels; the review shows the correct answer by colour only) and one Minor. Accepted when M2, M3 and m1 are verified fixed and the tests are re-run (see "Sprint 3 acceptance log, round 2"). BUG-6 is closed.
+- **Type:** Story · **Priority:** Could · **Estimate:** 5 (confirmed by the tech lead, Sprint 3 planning 2026-12-22) · **Status:** Accepted (PO, 2026-12-22, round 3: the condition from round 2 is met, UX M2, M3 and m1 verified fixed in T25). BUG-6 is closed.
 - **As an** instructor **I want** each attempt to draw N random questions from a larger pool **so that** retakes test understanding rather than memory.
 - **Acceptance criteria**
   1. Given a quiz with 10 questions, When staff set "Questions per attempt" to 5 through `PUT /api/quizzes/:id` (`draw_count`), Then it returns 200 and `GET /api/quizzes/:id` for staff shows `draw_count: 5`. `draw_count` of 0 (the default for every existing quiz) means "use all questions", which is today's behaviour.
@@ -958,7 +975,7 @@ A possible fill without LMS-4: LMS-18 + LMS-17 + LMS-25 + LMS-22 (4) + LMS-6 (5)
 - **Notes / out of scope:** Sprint 3 candidate (stakeholder scope decision, 2026-12-01).
 
 ### LMS-5a: Learning paths: build a path, assign it and track its progress
-- **Type:** Story · **Priority:** Could · **Estimate:** **8** (re-estimated from 5 by the tech lead, Sprint 3 planning 2026-12-22: 7 routes, the extraction of the shared enrolment helper, a re-entrant `tx`, 3 tables, and 3 screens with keyboard reordering, focus management, a team tab and an assign form; see ADR-0007) · **Status:** Ready (criteria written 2026-12-21; needs a UX spec for the Paths screens)
+- **Type:** Story · **Priority:** Could · **Estimate:** **8** (re-estimated from 5 by the tech lead, Sprint 3 planning 2026-12-22: 7 routes, the extraction of the shared enrolment helper, a re-entrant `tx`, 3 tables, and 3 screens with keyboard reordering, focus management, a team tab and an assign form; see ADR-0007) · **Status:** Accepted (PO, 2026-12-22; see "Sprint 3 acceptance log, round 3")
 - **As an** admin / L&D **I want** to group published courses into an ordered learning path and assign the path to people **so that** a whole programme such as "New hire onboarding" is assigned and tracked as one.
 - **As a** learner **I want** to see my path and how far through it I am **so that** I know what to take next.
 - **Acceptance criteria**
@@ -995,7 +1012,7 @@ A possible fill without LMS-4: LMS-18 + LMS-17 + LMS-25 + LMS-22 (4) + LMS-6 (5)
     - Sequencing: `server.js` wiring comes after the LMS-6 quiz-route edits, and `db.js` after the LMS-6 columns.
 
 ### LMS-5b: Learning paths: path certificate
-- **Type:** Story · **Priority:** Could · **Estimate:** 3 (confirmed by the tech lead, Sprint 3 planning 2026-12-22; the table is created by LMS-5a's migration) · **Status:** Ready after LMS-5a (criteria written 2026-12-21)
+- **Type:** Story · **Priority:** Could · **Estimate:** 3 (confirmed by the tech lead, Sprint 3 planning 2026-12-22; the table is created by LMS-5a's migration) · **Status:** Accepted (PO, 2026-12-22; see "Sprint 3 acceptance log, round 3")
 - **As a** learner **I want** a certificate when I complete a whole learning path **so that** I can show that I finished the programme.
 - **Acceptance criteria**
   1. Given a learner assigned a path of 3 courses who has completed 2, When they complete the third (progress reaches 100%), Then exactly one path certificate is issued for that user and path, with a unique code and an issue date, in the same transaction as the course completion.
@@ -1301,6 +1318,19 @@ Total approved-in-principle work is about 28 points (Track S 8 + 5 conditional, 
   2. Given a password of exactly 1024 code units, Then it is accepted and works to log in.
   3. Given the order of checks, Then the length cap follows the existing password checks (after the 6-character minimum and the whitespace rule).
   4. Given the UI forms, Then the same message appears inline (LMS-17 pattern); existing tests stay green.
+
+### LMS-47: Staff-pasted external video and image URLs: block through the CSP or keep allowing (stakeholder decision D8)
+- **Type:** Story (blocked on a decision) · **Priority:** Should · **Estimate:** 2 (rough) · **Status:** **Not Ready. Stakeholder decision D8 is pending and has not been taken.** Sprint 4 Track S, after LMS-39 (security headers and CSP).
+- **Background:** staff can paste any `https:` URL as a lesson video, a lesson attachment or a course thumbnail (the server now validates the scheme, Q3). Every such URL makes the learner's browser contact that third-party host when the page loads (the same privacy concern as embedded video, without a consent step). The CSP in LMS-39 must say what is allowed.
+- **Options for the stakeholder (the PO does not choose):**
+  - **A. Block:** the CSP `img-src` and `media-src` allow `'self'` only; staff must upload files, and the server rejects external URLs for thumbnails, attachments and videos. Strongest privacy and security; existing courses with external URLs break and need a clean-up list.
+  - **B. Keep allowing:** the CSP allows `https:` for `img-src` and `media-src`; no breakage; learners' browsers keep contacting arbitrary hosts, which weakens the "no third-party request without consent" posture and a data-protection review may object.
+  - **C. Allow with an organisation allow-list** (an environment setting of permitted hosts, default empty): a middle path; needs a small config and an admin warning for hosts not on the list.
+- **Acceptance criteria (draft, finalised after the decision)**
+  1. Given the chosen option, When the CSP header is read on any HTML response, Then `img-src`, `media-src` and `frame-src` match it exactly (a test parses the header).
+  2. Given option A or C, When staff save an external URL that the option forbids, Then the server returns 400 with a specific message and saves nothing; existing rows are not rewritten, and a report lists them (a count and course titles, staff only).
+  3. Given a seeded or existing course with a forbidden URL, Then the learner page fails closed (an alt text or "Video unavailable"), shows no script error, and makes no request to that host (a network guard test).
+- **Notes / out of scope:** Affects the on-hold YouTube work only through the CSP `frame-src`, which stays closed until LMS-27 is approved. Needs the data-protection owner's view (open item 1 of the video decisions).
 
 ### LMS-37: Shared question bank across quizzes
 - **Type:** Story · **Priority:** Could · **Estimate:** 5 (rough) · **Status:** New (outline only; split off LMS-6 under assumption A1)

@@ -315,12 +315,32 @@ route('GET', '/api/courses', auth, (req, res) => {
     ${staff ? '' : 'WHERE c.published = 1'} ORDER BY c.created_at DESC`).all(req.user.id);
   send(res, 200, rows.map(r => ({ ...r, enrolled: !!r.enrolled })));
 });
+/**
+ * Q3: a stored URL is either an absolute http(s) address (no credentials, parsable) or a same-origin path with a single
+ * leading "/". Empty or null clears (returns ''). No whitespace, control characters, backslashes or quote, angle-bracket and backtick characters anywhere, at most 2048 
+ * characters. Other schemes (javascript:, data:, vbscript:, blob:, file:) never pass. External hosts are not blocked here.
+ */
+function cleanUrl(v, message) {
+  if (v === undefined || v === null || v === '') return '';
+  if (typeof v !== 'string' || v.length > 2048 || /[\s\x00-\x1f\x7f\\"'<>`]/.test(v)) fail(400, message);
+  if (/^\/(?![\/\\])/.test(v)) return v;
+  if (/^https?:\/\/[^/?#]/i.test(v)) {
+    let u; try { u = new URL(v); } catch { fail(400, message); }
+    if ((u.protocol === 'http:' || u.protocol === 'https:') && !u.username && !u.password && u.hostname && !/^https?:\/\/[^/?#]*@/i.test(v)) return v;
+  }
+  fail(400, message);
+}
+const VIDEO_URL_MSG = 'Video URL must be an http(s) address or a path starting with /';
+const ATTACHMENT_URL_MSG = 'Attachment URL must be an http(s) address or a path starting with /';
+const THUMBNAIL_URL_MSG = 'Thumbnail URL must be an http(s) address or a path starting with /';
+
 route('POST', '/api/courses', roles(...STAFF), async (req, res) => {
   const b = await readJson(req);
   if (!b.title) fail(400, 'Title required');
+  const thumbnail = cleanUrl(b.thumbnail_url, THUMBNAIL_URL_MSG);
   const id = db.prepare(`INSERT INTO courses (title, description, category, level, thumbnail_url, sequential, published, created_by)
     VALUES (?,?,?,?,?,?,?,?)`).run(b.title, b.description || '', b.category || '', b.level || 'Beginner',
-    b.thumbnail_url || '', b.sequential ? 1 : 0, b.published ? 1 : 0, req.user.id).lastInsertRowid;
+    thumbnail, b.sequential ? 1 : 0, b.published ? 1 : 0, req.user.id).lastInsertRowid;
   send(res, 201, getCourse(id));
 });
 route('GET', '/api/courses/:id', auth, (req, res, p) => {
@@ -336,9 +356,10 @@ route('GET', '/api/courses/:id', auth, (req, res, p) => {
 });
 route('PUT', '/api/courses/:id', roles(...STAFF), async (req, res, p) => {
   const c = getCourse(p.id); const b = await readJson(req);
+  const thumbnail = 'thumbnail_url' in b ? cleanUrl(b.thumbnail_url, THUMBNAIL_URL_MSG) : c.thumbnail_url;
   onCourseChanged(c.id, () => db.prepare(`UPDATE courses SET title=?, description=?, category=?, level=?, thumbnail_url=?, sequential=?, published=? WHERE id=?`)
     .run(b.title ?? c.title, b.description ?? c.description, b.category ?? c.category, b.level ?? c.level,
-      b.thumbnail_url ?? c.thumbnail_url, (b.sequential ?? c.sequential) ? 1 : 0, (b.published ?? c.published) ? 1 : 0, c.id));
+      thumbnail, (b.sequential ?? c.sequential) ? 1 : 0, (b.published ?? c.published) ? 1 : 0, c.id));
   send(res, 200, getCourse(c.id));
 });
 route('DELETE', '/api/courses/:id', roles(...STAFF), (req, res, p) => {
@@ -388,10 +409,11 @@ route('POST', '/api/modules/:id/lessons', roles(...STAFF), async (req, res, p) =
   const type = b.type || 'video';
   const durationSec = 'duration_sec' in b ? b.duration_sec : 0;
   checkLesson(type, durationSec);
+  const videoUrl = cleanUrl(b.video_url, VIDEO_URL_MSG), attachmentUrl = cleanUrl(b.attachment_url, ATTACHMENT_URL_MSG);
   const pos = db.prepare('SELECT COALESCE(MAX(position),0)+1 AS n FROM lessons WHERE module_id = ?').get(p.id).n;
   const id = db.prepare(`INSERT INTO lessons (module_id, title, type, video_url, content, attachment_url, duration_sec, position)
-    VALUES (?,?,?,?,?,?,?,?)`).run(p.id, b.title || 'New lesson', type, b.video_url || null, b.content || '',
-    b.attachment_url || null, durationSec, pos).lastInsertRowid;
+    VALUES (?,?,?,?,?,?,?,?)`).run(p.id, b.title || 'New lesson', type, videoUrl || null, b.content || '',
+    attachmentUrl || null, durationSec, pos).lastInsertRowid;
   send(res, 201, db.prepare('SELECT * FROM lessons WHERE id = ?').get(id));
 });
 route('PUT', '/api/lessons/:id', roles(...STAFF), async (req, res, p) => {
@@ -401,6 +423,9 @@ route('PUT', '/api/lessons/:id', roles(...STAFF), async (req, res, p) => {
   // An explicit duration_sec (even null) is checked as sent rather than falling back to the stored value.
   const next = Object.fromEntries(LESSON_FIELDS.map(f => [f, f === 'duration_sec' && f in b ? b[f] : b[f] ?? l[f]]));
   checkLesson(next.type, next.duration_sec);
+  // Only URLs sent in this request are checked (and '' or null clears); stored legacy values are left alone.
+  if ('video_url' in b) next.video_url = cleanUrl(b.video_url, VIDEO_URL_MSG) || null;
+  if ('attachment_url' in b) next.attachment_url = cleanUrl(b.attachment_url, ATTACHMENT_URL_MSG) || null;
   const v = LESSON_FIELDS.map(f => next[f]);
   db.prepare(`UPDATE lessons SET ${LESSON_FIELDS.map(f => f + '=?').join(',')} WHERE id = ?`).run(...v, l.id);
   send(res, 200, db.prepare('SELECT * FROM lessons WHERE id = ?').get(l.id));
@@ -474,21 +499,54 @@ route('POST', '/api/lessons/:id/complete', auth, (req, res, p) => {
 // Routes: quizzes (assessment / appraisal of learning)
 // ======================================================================
 const QUIZ_FIELDS = ['title', 'description', 'pass_mark', 'max_attempts', 'time_limit_min', 'shuffle', 'position', 'draw_count'];
+const isIntIn = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
+/** Validates the quiz settings present in `b` (no coercion) and returns them cleaned. Throws 400 before any write. */
+function quizSettings(b) {
+  const out = {};
+  if ('title' in b) {
+    if (typeof b.title !== 'string' || !b.title.trim() || b.title.length > 200) fail(400, 'Title is required (200 characters at most)');
+    out.title = b.title;
+  }
+  if ('description' in b) {
+    if (typeof b.description !== 'string' || b.description.length > 2000) fail(400, 'Description must be at most 2000 characters');
+    out.description = b.description;
+  }
+  if ('pass_mark' in b) {
+    if (!isIntIn(b.pass_mark, 0, 100)) fail(400, 'Pass mark must be a whole number from 0 to 100');
+    out.pass_mark = b.pass_mark;
+  }
+  if ('max_attempts' in b) {
+    if (!isIntIn(b.max_attempts, 0, 1000)) fail(400, 'Max attempts must be a whole number from 0 to 1000');
+    out.max_attempts = b.max_attempts;
+  }
+  if ('time_limit_min' in b) {
+    if (!isIntIn(b.time_limit_min, 0, 1440)) fail(400, 'Time limit must be a whole number of minutes from 0 to 1440');
+    out.time_limit_min = b.time_limit_min;
+  }
+  if ('shuffle' in b) {
+    if (![0, 1, true, false].includes(b.shuffle)) fail(400, 'Shuffle must be true or false');
+    out.shuffle = b.shuffle ? 1 : 0;
+  }
+  return out;
+}
 route('POST', '/api/modules/:id/quizzes', roles(...STAFF), async (req, res, p) => {
   const b = await readJson(req);
   if (!db.prepare('SELECT 1 FROM modules WHERE id = ?').get(p.id)) fail(404, 'Module not found');
+  const v = quizSettings(b);
   const id = db.prepare(`INSERT INTO quizzes (module_id, title, description, pass_mark, max_attempts, time_limit_min) VALUES (?,?,?,?,?,?)`)
-    .run(p.id, b.title || 'Quiz', b.description || '', Number(b.pass_mark ?? 70), Number(b.max_attempts ?? 3), Number(b.time_limit_min ?? 0)).lastInsertRowid;
+    .run(p.id, v.title ?? 'Quiz', v.description ?? '', v.pass_mark ?? 70, v.max_attempts ?? 3, v.time_limit_min ?? 0).lastInsertRowid;
   send(res, 201, db.prepare('SELECT * FROM quizzes WHERE id = ?').get(id));
 });
 route('PUT', '/api/quizzes/:id', roles(...STAFF), async (req, res, p) => {
   const b = await readJson(req);
   const q = db.prepare('SELECT * FROM quizzes WHERE id = ?').get(p.id) || fail(404, 'Quiz not found');
+  const settings = quizSettings(b); // every field is validated before any write
   if ('draw_count' in b) { // LMS-6: validated against the pool as it is now; 400 before the UPDATE, so nothing is saved
     const err = drawCountError(b.draw_count, db.prepare('SELECT COUNT(*) AS n FROM questions WHERE quiz_id = ?').get(q.id).n);
     if (err) fail(400, err);
   }
-  db.prepare(`UPDATE quizzes SET ${QUIZ_FIELDS.map(f => f + '=?').join(',')} WHERE id = ?`).run(...QUIZ_FIELDS.map(f => b[f] ?? q[f]), q.id);
+  const v = { ...b, ...settings };
+  db.prepare(`UPDATE quizzes SET ${QUIZ_FIELDS.map(f => f + '=?').join(',')} WHERE id = ?`).run(...QUIZ_FIELDS.map(f => v[f] ?? q[f]), q.id);
   send(res, 200, db.prepare('SELECT * FROM quizzes WHERE id = ?').get(q.id));
 });
 route('DELETE', '/api/quizzes/:id', roles(...STAFF), (req, res, p) => {
